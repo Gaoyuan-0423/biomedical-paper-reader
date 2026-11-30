@@ -69,6 +69,7 @@ async function run(channel) {
       channel, headless:true, ignoreDefaultArgs:['--disable-extensions'],
       args:['--enable-unsafe-extension-debugging'], acceptDownloads:true
     });
+    context.setDefaultTimeout(25000);
     const cdp = await context.browser().newBrowserCDPSession();
     const downloads = path.join(work, 'downloads');
     await fs.mkdir(downloads);
@@ -144,20 +145,20 @@ async function run(channel) {
     await panel.evaluate("document.querySelector('#answer .ref').click()");
     await panel.status('record-status', '已在原文中定位 P1');
     await paper.bringToFront();
-    await paper.reload({waitUntil:'load', timeout:45000});
-    await until(() => panel.evaluate(`(async () => {
-      try {
-        const [tab] = await chrome.tabs.query({active:true, currentWindow:true});
-        return (await chrome.tabs.sendMessage(tab.id, {type:'pmc:read'})).article.doi === ${JSON.stringify(doi)};
-      } catch { return false; }
-    })()`), 'content script ready on the reloaded publisher page');
     await panel.status('paper-meta', doi);
     await panel.status('history', question);
+    // Third-party resources can delay the window load event for over a minute
+    // even though the article text and its historical citation are ready.
+    await paper.reload({waitUntil:'domcontentloaded', timeout:45000});
+    await source.waitFor();
     assert.equal(await panel.evaluate("document.querySelectorAll('#history option').length"), 3);
     await until(() => panel.evaluate(`document.querySelector('#history option:checked')?.textContent.includes(${JSON.stringify(question)})
       && document.querySelector('#answer .ref')?.dataset.sourceId === ${JSON.stringify(chosen.id)}`), 'restored selection rendered');
     await panel.evaluate("document.querySelector('#answer .ref').click()");
-    await until(() => source.evaluate(p => p.getAnimations().some(a => a.id === 'bioreader-pmc-citation')), 'historical citation on reloaded original');
+    await until(() => source.evaluate(p => p.getAnimations().some(a => a.id === 'bioreader-pmc-citation')),
+      'historical citation on reloaded original').catch(async error => {
+      throw Error(error.message + ': ' + await panel.evaluate("document.getElementById('record-status').textContent"));
+    });
     console.log(channel, context.browser().version(), doi, records.length, 'passages; quick', quick.covered.size, 'in', quick.calls,
       'call; deep', deep.covered.size, 'in', deep.calls, 'calls; selection', chosen.id, 'jumped on live and reloaded DOM; Markdown, fonts, PMC isolation passed');
   } finally {

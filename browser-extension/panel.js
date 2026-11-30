@@ -112,17 +112,20 @@ async function activeTab() {
   return tab;
 }
 
+async function sendToArticle(tabId, message) {
+  try {
+    return await chrome.tabs.sendMessage(tabId, message);
+  } catch {
+    // A reloaded article can already be visible while publisher assets are still loading.
+    await chrome.scripting.executeScript({target: {tabId}, files: ['pmc-content.js'], injectImmediately: true});
+    return chrome.tabs.sendMessage(tabId, message);
+  }
+}
+
 async function readTab(tab) {
   const articleKey = articleKeyForUrl(tab?.url);
   if (!articleKey || !Number.isInteger(tab.id)) throw Error('请在当前标签页打开 PMC 或 Frontiers 的论文全文页。');
-  const read = () => chrome.tabs.sendMessage(tab.id, {type: 'pmc:read'});
-  let data;
-  try {
-    data = await read();
-  } catch {
-    await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ['pmc-content.js']});
-    data = await read();
-  }
+  const data = await sendToArticle(tab.id, {type: 'pmc:read'});
   if (!data?.ok || !data.article?.paragraphs?.length) throw Error(data?.error || '暂时无法读取文章正文，请等待全文加载后重试。');
   if (sourceForArticle(data.article)?.key !== articleKey) throw Error('标签页已切换，请在当前论文中重试。');
   return {tabId: tab.id, articleKey, article: data.article, selection: data.selection || null};
@@ -371,7 +374,7 @@ async function jump(id) {
     }
     const p = article.paragraphs.find(p => p.id === id);
     if (!p) throw Error('这次解读没有该原文段落。');
-    const reply = await chrome.tabs.sendMessage(tab.id, {type: 'pmc:jump', articleKey: record.articleKey, pmcid: article.pmcid, id, text: p.text, section: p.section, anchor: p.anchor});
+    const reply = await sendToArticle(tab.id, {type: 'pmc:jump', articleKey: record.articleKey, pmcid: article.pmcid, id, text: p.text, section: p.section, anchor: p.anchor});
     if (!reply?.ok) throw Error(reply?.error || '当前网页中找不到这段原文。');
     recordMessage(record.id, '已在原文中定位 ' + id + '。');
   } catch (error) { recordMessage(record.id, error.message); }
