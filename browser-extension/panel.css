@@ -27,8 +27,9 @@ textarea { resize: vertical; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 #connection .row { margin-top: 8px; }
 .modes { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 8px; }
-.modes button { flex: 1; border-color: transparent; background: transparent; }
+.modes button { flex: 1; padding-inline: 4px; border-color: transparent; background: transparent; }
 .modes button[aria-pressed=true] { background: var(--wash); color: var(--accent); font-weight: 700; }
+.reading-guide { margin: 8px 0; color: var(--muted); font-size: 13px; }
 .controls { padding-top: 0; }
 .main-action { width: 100%; margin-top: 10px; }
 .selection-label, .result-heading { justify-content: space-between; }

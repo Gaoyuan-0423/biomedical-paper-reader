@@ -69,6 +69,27 @@ class PmcReadingTests(unittest.TestCase):
         self.assertEqual(note['question'], '样本量？')
         self.assertEqual(note['markdown'], request['markdown'])
 
+    def test_article_depth_survives_analyze_save_and_reopen_with_legacy_support(self):
+        model = AsyncMock(return_value='证据 【p 1–P2】。')
+        with patch.object(pmc.llm, 'chat_once', model):
+            for depth, label in (('quick', '速读'), ('deep', '精读')):
+                result = asyncio.run(pmc.analyze(self.reading(reading_depth=depth), self.settings))
+                self.assertEqual(result['reading_depth'], depth)
+                self.assertIn(label, model.await_args.args[3][1]['content'])
+                self.assertIn('证据 [P1][P2]。', result['markdown'])
+                self.assertIn(label, result['markdown'])
+                self.assertFalse(self.save(**result)['duplicate'])
+                self.assertTrue(self.save(**result)['duplicate'])
+            for reading in (self.reading(), self.reading(mode='selection', selection=self.selection, reading_depth='deep')):
+                self.assertNotIn('reading_depth', asyncio.run(pmc.analyze(reading, self.settings)))
+        self.assertNotIn('reading_depth', pmc.saved_note(pmc.SaveReading(
+            **self.reading().model_dump(), markdown='旧版 [P1]')))
+        notes = main.get_paper(main.list_meta()[0]['id'])['pmc_browser_notes']
+        self.assertEqual([n['reading_depth'] for n in notes], ['quick', 'deep'])
+        self.assertEqual([p['id'] for p in notes[1]['sources']], ['P1', 'P2'])
+        with self.assertRaises(ValidationError):
+            self.reading(reading_depth='unknown')
+
     def test_invalid_ranges_identifiers_and_citations(self):
         for selection in (None, {'paragraphIds': ['P1', 'P3'], 'text': 'association'},
                           {'paragraphIds': ['P2', 'P1'], 'text': 'A cohort'},
@@ -97,6 +118,56 @@ class PmcReadingTests(unittest.TestCase):
         saved = self.save(markdown=result['markdown'])
         note = main.get_paper(saved['paperId'])['pmc_browser_notes'][0]
         self.assertEqual([p['id'] for p in note['sources']], ['P1', 'P2'])
+
+    def test_citation_notation_links_and_unavailable_ranges(self):
+        ids = {'P1', 'P2', 'P3', 'P5'}
+        for token in ('［p 1，P 2、p3］', '【P1-3】', '[ p1 – p3 ]', '`【P1–P3】`',
+                      '［Ｐ１，２；ｐ３］', '[P1至P3]', '[p1～3]'):
+            self.assertEqual(pmc.checked_markdown('证据 ' + token, ids),
+                             ('证据 [P1][P2][P3]', {'P1', 'P2', 'P3'}))
+        text = '数据 `row[P5]`，区间 [P1](95% CI 1.2–2.4)。'
+        self.assertEqual(pmc.checked_markdown(text, ids), (text, {'P1'}))
+        for text in ('[P3–P5]', '[P3-1]', '【P1-999999】', '[P0] [P1]', '[p1】', '[P1] and [P99',
+                     '结论本身没有引文。\n```\n[P2]\n```', '[P2](https://example.org) [P1]',
+                     '[P2]: https://example.org', '[P2][link]\n\n[link]: https://example.org',
+                     '[[P2]](https://example.org)'):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                pmc.checked_markdown(text, ids)
+
+    def test_quick_uses_a_single_labelled_excerpt_within_desktop_budget(self):
+        paragraphs = [{'id': f'P{i}', 'section': {5: 'Results', 17: 'Limitations'}.get(i, 'Topic'),
+                       'text': 'The article says ' + 'a' * 1600} for i in range(1, 28)]
+        request = self.reading(reading_depth='quick', article={**self.article, 'paragraphs': paragraphs})
+        for budget in (5000, 90000):
+            model = AsyncMock(return_value='Evidence [P5][P17].')
+            with patch.object(pmc.llm, 'chat_once', model):
+                result = asyncio.run(pmc.analyze(request, {**self.settings, 'max_chars': budget}))
+            self.assertEqual(model.await_count, 1)
+            material = model.await_args.args[3][1]['content'].split('<资料>\n')[1].split('\n</资料>')[0]
+            self.assertLessEqual(len(material), min(budget, 12000))
+            self.assertEqual(len(pmc.CITATION.findall(material)), 12)
+            for n in (1, 5, 17, 27):
+                self.assertIn(f'[P{n}]', material)
+            self.assertIn('27 段，节选 12 段', result['markdown'])
+
+    def test_only_the_failed_chunk_retries_with_the_same_sources(self):
+        paragraphs = [{'id': f'P{i}', 'section': '', 'text': 'a' * 3300} for i in range(1, 4)]
+        calls = []
+
+        async def answer(_url, _key, _model, messages, **kwargs):
+            material = messages[-1]['content'].split('<资料>\n')[1].split('\n</资料>')[0]
+            calls.append(material)
+            if material.startswith('[P2]') and calls.count(material) == 1:
+                return 'Wrong [P1]'
+            return 'Evidence ' + ''.join('[' + p + ']' for p in pmc.CITATION.findall(material))
+
+        request = self.reading(reading_depth='deep', article={**self.article, 'paragraphs': paragraphs})
+        with patch.object(pmc.llm, 'chat_once', answer):
+            result = asyncio.run(pmc.analyze(request, {**self.settings, 'max_chars': 5000}))
+        self.assertEqual(len(calls), 5)
+        self.assertEqual(sum(m.startswith('[P2]') for m in calls), 2)
+        self.assertIn('按 3 组整理后综合', result['markdown'])
+        self.assertIn('[P1][P2][P3]', result['markdown'])
 
     def test_long_article_maps_all_paragraphs_and_retains_evidence_ids(self):
         paragraphs = [{'id': f'P{i}', 'section': 'Results', 'text': f'MARKER{i} ' + 'x' * 2900} for i in range(1, 8)]

@@ -7,6 +7,7 @@
     '连接码已复制': 'Pairing code copied', '请复制选中的连接码': 'Copy the selected pairing code',
     '插件连接已断开': 'Extensions disconnected', '获取连接码失败，请重试': 'Could not get a code. Please retry.',
     '断开连接失败，请重试': 'Could not disconnect. Please retry.', '整篇解读': 'Article reading',
+    '全文速读': 'Quick article reading', '全文精读': 'In-depth article reading',
     '选段解读': 'Passage reading', '查看引用原文': 'View cited passages', '在 PMC 打开原文': 'Open article on PMC',
     '库总览':'Library overview',
     '批量标签':'Bulk tags', '为当前结果加标签':'Tag these results', '要添加的标签':'Tag to add',

@@ -84,7 +84,7 @@
 
 #### 在 Chrome 或 Edge 里解读 PMC 全文
 
-在 PMC 原网页旁打开 BioReader 侧栏，配置插件自己的 DeepSeek 或智谱 API Key，就可以整篇解读、对选段提问、点击引用返回原文，并下载 Markdown。桌面版可选，连接后还可以使用桌面模型，或把插件解读保存到对应的文献。[安装与使用](browser-extension/README.md)
+在 PMC 原网页旁打开 BioReader 侧栏，配置插件自己的 DeepSeek 或智谱 API Key，可以速读论文要点、精读全文，或选中一段提问。点击回答里的段号能返回原文，解读可下载为 Markdown。连接桌面版后，还可以使用桌面模型，或把解读保存到对应文献。[安装与使用](browser-extension/README.md)
 
 #### 用链接收集论文
 

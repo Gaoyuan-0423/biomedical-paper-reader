@@ -1,4 +1,4 @@
-import {callDesktop, connectionFrom, markdownFile, pmcidForUrl} from './reader.mjs';
+import {articleReadingLabel, callDesktop, connectionFrom, markdownFile, pmcidForUrl} from './reader.mjs';
 import {persistRecord, recordsFor, snapshotFor} from './history.mjs';
 import {PROVIDERS, clearModelCredentials, getModelCredentials, getModelSettings, hasModelPermission,
   requestDesktopPermission, saveModelSettings, setModelMode} from './model-providers.mjs';
@@ -19,7 +19,7 @@ let connection = '';
 let modelSettings = null;
 
 function draft(pmcid) {
-  if (!drafts.has(pmcid)) drafts.set(pmcid, {mode: 'article', question: '', selectedId: '', notice: ''});
+  if (!drafts.has(pmcid)) drafts.set(pmcid, {mode: 'article', readingDepth: 'quick', question: '', selectedId: '', notice: ''});
   return drafts.get(pmcid);
 }
 
@@ -90,13 +90,18 @@ function updateControls() {
   if (!view) return;
   const state = draft(view.article.pmcid);
   const selection = state.mode === 'selection';
-  el('whole-mode').setAttribute('aria-pressed', String(!selection));
+  const deep = state.readingDepth === 'deep';
+  const running = pending.has(view.article.pmcid);
+  el('whole-mode').setAttribute('aria-pressed', String(!selection && !deep));
+  el('deep-mode').setAttribute('aria-pressed', String(!selection && deep));
   el('selection-mode').setAttribute('aria-pressed', String(selection));
+  for (const button of document.querySelectorAll('.modes button')) button.disabled = running;
+  el('reading-guide').hidden = selection;
+  el('reading-guide').textContent = deep ? '按章节梳理研究方法、关键证据与局限。' : '概括研究问题、主要结论和局限，长文优先读摘要和关键段落。';
   el('selection-box').hidden = !selection;
   el('selected-text').textContent = view.selection?.text || '请在左侧论文中选中一段原文。';
   if (el('question').value !== state.question) el('question').value = state.question;
-  const running = pending.has(view.article.pmcid);
-  el('analyze').textContent = running ? '正在解读…' : selection ? '就选段提问' : '解读整篇论文';
+  el('analyze').textContent = running ? '正在解读…' : selection ? '就选段提问' : deep ? '开始精读' : '开始速读';
   el('analyze').disabled = running;
   el('analysis-status').textContent = running ? '正在分析原文，长文可能需要几分钟。' : state.notice;
 }
@@ -144,7 +149,7 @@ function renderHistory() {
   for (const record of items) {
     const date = new Date(record.created);
     const dateText = date.toLocaleString('zh-CN', {month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'});
-    const label = (record.mode === 'article' ? '整篇解读' : record.question || '解释选段') + ' · ' + dateText;
+    const label = (record.mode === 'article' ? articleReadingLabel(record.reading_depth) : record.question || '解释选段') + ' · ' + dateText;
     select.add(new Option(label, record.id));
   }
   if (!items.some(item => item.id === state.selectedId)) state.selectedId = items[0].id;
@@ -251,9 +256,12 @@ async function currentSource(expected) {
   return readTab(tab);
 }
 
-function chooseMode(mode) {
+function chooseMode(mode, readingDepth) {
   if (!view) return;
-  draft(view.article.pmcid).mode = mode;
+  const state = draft(view.article.pmcid);
+  state.mode = mode;
+  if (mode === 'article') state.readingDepth = readingDepth;
+  state.notice = '';
   updateControls();
 }
 
@@ -286,7 +294,7 @@ async function analyze() {
   const pmcid = expected.article.pmcid;
   if (pending.has(pmcid)) return;
   const state = draft(pmcid);
-  const {mode, question} = state;
+  const {mode, readingDepth, question} = state;
   state.notice = '';
   pending.add(pmcid);
   updateControls();
@@ -305,16 +313,22 @@ async function analyze() {
       throw Error('请先在左边选中论文中的一段原文，再提交问题。');
     }
     const input = {article: source.article, mode};
+    if (mode === 'article') input.reading_depth = readingDepth;
     if (selection) Object.assign(input, {selection, question: question.trim() || '请解释这段原文。'});
     const data = await runAnalysis(input, settings);
     if (typeof data.markdown !== 'string' || !data.markdown.trim()) throw Error('模型未返回解读正文，请重试。');
     const record = {id: crypto.randomUUID(), pmcid, mode, question: input.question || '', selection, markdown: data.markdown, created: Date.now()};
+    const genericDesktopResult = mode === 'article' && settings.mode === 'desktop' && data.reading_depth !== readingDepth;
+    if (mode === 'article' && !genericDesktopResult) record.reading_depth = readingDepth;
     try {
       record.snapshot = await persistRecord(record, source.article);
       state.notice = '解读已保存在此浏览器。';
     } catch {
       memoryOnly.set(record.id, {record, article: source.article});
       notices.set(record.id, '浏览器本地记录写入失败。请在关闭侧栏前下载 Markdown 或保存到 BioReader。');
+    }
+    if (genericDesktopResult) {
+      state.notice = '桌面端返回了通用的全文解读。要指定速读或精读，请更新 BioReader 桌面版，或在设置中选择「插件独立解读」。';
     }
     state.selectedId = record.id;
     if (view?.article.pmcid === pmcid) {
@@ -363,6 +377,7 @@ async function save() {
     await requestDesktopPermission();
     const article = await snapshot(record);
     const input = {article, mode: record.mode, markdown: record.markdown};
+    if (record.mode === 'article' && record.reading_depth) input.reading_depth = record.reading_depth;
     if (record.selection) Object.assign(input, {selection: record.selection, question: record.question});
     const data = await callDesktop(connection, 'save', input);
     if (!data.paperId) throw Error('BioReader 未返回文献条目，无法确认是否保存。');
@@ -453,7 +468,8 @@ el('disconnect').onclick = async () => {
   el('disconnect').hidden = true;
   el('connection-message').textContent = '已清除本机连接码。';
 };
-el('whole-mode').onclick = () => chooseMode('article');
+el('whole-mode').onclick = () => chooseMode('article', 'quick');
+el('deep-mode').onclick = () => chooseMode('article', 'deep');
 el('selection-mode').onclick = () => { chooseMode('selection'); readSelection(); };
 el('question').oninput = () => { if (view) draft(view.article.pmcid).question = el('question').value; };
 el('read-selection').onclick = () => readSelection();
