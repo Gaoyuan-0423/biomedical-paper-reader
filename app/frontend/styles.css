@@ -579,3 +579,14 @@ body[data-note-tab='chat'] .head-actions { display: block; margin: 0; }
 .supp-file-row label { display:flex; align-items:baseline; gap:6px; }
 #remote-supplement-status { flex:1; overflow-wrap:anywhere; }
 #remote-supplement-body > button { margin-top:10px; }
+
+#pmc-settings .hint { margin: 12px 0; color: var(--muted); }
+#pmc-pair-code { display: block; width: 100%; margin-top: 8px; font-family: monospace; }
+#pmc-pair-code[hidden], #pmc-saved-readings[hidden] { display: none; }
+#pmc-pair-status { color: var(--muted); }
+#pmc-saved-readings { margin: 18px; padding: 14px 18px; border: 1px solid var(--border); border-radius: 10px; }
+#pmc-saved-readings h3 { margin: 0 0 8px; font-size: 1rem; }
+#pmc-saved-readings details { padding: 6px 0; overflow-wrap: anywhere; }
+#pmc-saved-readings summary { cursor: pointer; color: var(--primary-ink); }
+#pmc-saved-readings blockquote { margin: 12px 0; padding-left: 12px; border-left: 3px solid var(--border); }
+#pmc-saved-readings:not([hidden]) + #preview > .empty:only-child { display: none; }

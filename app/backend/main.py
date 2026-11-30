@@ -72,6 +72,8 @@ import article_links
 import bulk_tags
 import digest_export
 import pmc_materials as pmc
+import pmc_browser
+from pmc_pairing import enable_pairing
 import supplement_tables
 import oa_fulltext as oa
 import saved_pubmed as sp
@@ -135,6 +137,7 @@ FIGURE_QUESTION_SUFFIX = """
 读者就这张图追问（优先回答，读不清的部分如实说明）：{question}"""
 
 app = FastAPI(title="Biomedical Paper Reader", version="0.2.0")
+enable_pairing(app)
 
 
 @app.exception_handler(FigureStorageError)
@@ -236,19 +239,31 @@ def annotate_paper(d: Path, meta: dict) -> dict:
     return meta
 
 
-def write_meta(d: Path, meta: dict) -> None:
+def write_meta(d: Path, meta: dict, *, pmc_legacy_archived=False) -> None:
     with storage_lock:
-        if schema_version_of(meta) > PAPER_SCHEMA_VERSION or _future_schema(d):
+        try:
+            previous = _raw_meta(d)
+        except FileNotFoundError:
+            previous = None
+        if schema_version_of(meta) > PAPER_SCHEMA_VERSION or schema_version_of(previous) > PAPER_SCHEMA_VERSION:
             raise HTTPException(409, "该文献数据版本较新，已拒绝写入以免覆盖；请升级应用后再操作。")
         meta.setdefault('notes_revision', 0)
         meta.setdefault('notes_source_snapshot', '')
         defaults(meta)
-        atomic_json(d / "meta.json", {k: v for k, v in meta.items() if k not in DERIVED_FIELDS + RESOURCE_DERIVED_FIELDS})
+        payload = {k: v for k, v in meta.items() if k not in DERIVED_FIELDS + RESOURCE_DERIVED_FIELDS}
+        if previous is not None:
+            # Older clients embedded the web archive. An unrelated, stale
+            # paper edit must neither remove the live legacy copy nor revive it.
+            payload.pop('pmc_browser_notes', None)
+            if not pmc_legacy_archived and 'pmc_browser_notes' in previous:
+                payload['pmc_browser_notes'] = previous['pmc_browser_notes']
+        atomic_json(d / "meta.json", payload)
         annotate_paper(d, meta)
 
 
 def summary_of(meta: dict) -> dict:
     out = dict(meta)
+    out.pop("pmc_browser_notes", None)
     out.pop("notes", None)
     out.pop("abstract", None)
     out.pop("zotero_local_notes", None)
@@ -1714,7 +1729,7 @@ def remember_import_url(meta, record):
     return True
 
 
-def create_identifier_paper(record):
+def create_identifier_paper(record, *, pmc_browser_note=None):
     paper_id, directory = new_paper_dir()
     try:
         meta = blank_meta(paper_id)
@@ -1725,11 +1740,43 @@ def create_identifier_paper(record):
         meta['source'] = 'url' if from_link else ('doi' if meta.get('doi') else 'pmid')
         meta['title'] = record.get('title') or record.get('doi') or str(record['pmid'])
         (directory / 'text.txt').write_text(record.get('abstract') or '', 'utf-8')
+        if pmc_browser_note is not None:
+            pmc_browser.store_note(directory, meta, pmc_browser_note)
         write_meta(directory, meta)
         return meta
     except Exception:
         shutil.rmtree(directory, ignore_errors=True)
         raise
+
+
+@app.post('/api/pmc-browser/analyze')
+async def analyze_pmc_webpage(body: pmc_browser.Reading):
+    return await pmc_browser.analyze(body, load_settings())
+
+
+@app.post('/api/pmc-browser/save')
+def save_pmc_webpage(body: pmc_browser.SaveReading):
+    note = pmc_browser.saved_note(body)
+    article = body.article
+    identifiers = pmc_browser.identifiers(article.model_dump(exclude={'paragraphs'}))
+    with storage_lock:
+        paper_id = pmc_browser.match_paper(article, list_meta(), list_trash())
+        duplicate = False
+        if paper_id:
+            directory = paper_dir(paper_id)
+            meta = read_meta(directory)
+            duplicate = pmc_browser.store_note(directory, meta, {**note, 'created_at': _now()})
+            missing = {k: v for k, v in identifiers.items() if not meta.get(k)}
+            if missing or 'pmc_browser_notes' in meta:
+                meta.update(missing)
+                write_meta(directory, meta, pmc_legacy_archived=True)
+        else:
+            record = {**identifiers, 'title': article.title.strip(), 'url': note['url'],
+                      '_link': {'article_url': note['url']}}
+            meta = create_identifier_paper(record, pmc_browser_note={**note, 'created_at': _now()})
+            paper_id = meta['id']
+        app.state.pmc_last_save = (paper_id, uuid.uuid4().hex)
+        return {'paperId': paper_id, 'duplicate': duplicate}
 
 
 @app.post('/api/import/identifiers/preview')
@@ -1800,9 +1847,17 @@ async def apply_identifiers(body: ids.ApplyIn):
 
 @app.get("/api/papers/{paper_id}")
 def get_paper(paper_id: str):
-    d = paper_dir(paper_id)
-    meta = read_meta(d)
-    return {**meta, "reading_position": read_positions(d, meta)}
+    with storage_lock:
+        d = paper_dir(paper_id)
+        meta = read_meta(d)
+        try:
+            meta['pmc_browser_notes'] = pmc_browser.read_archive(d, meta)
+        except SidecarError as exc:
+            meta.pop('pmc_browser_notes', None)
+            meta['storage_warnings'].append({'kind': exc.kind, 'message': exc.message})
+            if not any(t['id'] == 'storage' for t in meta['tasks']):
+                meta['tasks'].append({'id': 'storage', 'label': '检查本地记录'})
+        return {**meta, "reading_position": read_positions(d, meta)}
 
 
 @app.get('/api/papers/{paper_id}/chat')

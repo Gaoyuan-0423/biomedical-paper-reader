@@ -23,7 +23,22 @@ jobs:
       - name: Frontend syntax and async reading regressions
         run: |
           for source in app/frontend/*.js; do node --check "$source"; done
-          node --test app/tests/test_*.cjs
+          for source in browser-extension/*.js browser-extension/*.mjs; do node --check "$source"; done
+          node --test app/tests/test_*.cjs browser-extension/tests/*.test.mjs
+      - name: Prepare the installable PMC extension
+        id: extension
+        run: |
+          dest="$RUNNER_TEMP/pmc-extension"
+          mkdir -p "$dest"
+          cp browser-extension/*.{js,mjs,css,html,json,md} LICENSE "$dest/"
+          cp -R browser-extension/vendor "$dest/"
+          node -p '"version=" + require("./browser-extension/manifest.json").version' >> "$GITHUB_OUTPUT"
+      - name: Upload the Chrome and Edge extension
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: BioReader-PMC-Chrome-Edge-${{ steps.extension.outputs.version }}
+          path: ${{ runner.temp }}/pmc-extension/
+          if-no-files-found: error
       - name: Helper scripts compile
         run: python3 -m py_compile scripts/check_reading_record.py scripts/render_pdf_page.py scripts/prepare_release.py scripts/build_mygo.py scripts/package_mygo.py
 

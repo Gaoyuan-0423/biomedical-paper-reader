@@ -1,0 +1,233 @@
+"""PMC web reading must preserve source and paper identity through retries."""
+import asyncio
+import json
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+from fastapi import HTTPException
+from pydantic import ValidationError
+from test_documents import TestClient, main
+
+pmc = main.pmc_browser
+
+
+class PmcReadingTests(unittest.TestCase):
+    def setUp(self):
+        self.article = {
+            'pmcid': 'PMC12345', 'title': 'Synthetic cohort', 'doi': '10.1234/Cohort',
+            'pmid': '98765', 'url': 'https://pmc.ncbi.nlm.nih.gov/articles/PMC12345/',
+            'paragraphs': [{'id': 'P1', 'text': 'Not selected. Participants provided consent.', 'section': 'Methods'},
+                           {'id': 'P2', 'text': 'A cohort of 40 was recruited. After screening 36 remained.',
+                            'section': 'Results', 'anchor': 'results-1'},
+                           {'id': 'P3', 'text': 'The association has limitations.', 'section': 'Discussion'}],
+        }
+        self.selection = {'paragraphIds': ['P1', 'P2'], 'text': 'provided consent.\nA cohort of 40 was recruited.'}
+        self.settings = {**main.DEFAULT_SETTINGS, 'api_key': 'test'}
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for field, value in [('DATA_DIR', root), ('PAPERS_DIR', root/'papers'), ('TRASH_DIR', root/'trash')]:
+            self.enterContext(patch.object(main, field, value))
+        self.client = self.enterContext(TestClient(main.app))
+
+    def reading(self, **fields):
+        return pmc.Reading.model_validate({'article': self.article, 'mode': 'article', **fields})
+
+    def save(self, **fields):
+        body = pmc.SaveReading.model_validate({'article': self.article, 'mode': 'article',
+                                               'markdown': 'Study result [P2]', **fields})
+        return main.save_pmc_webpage(body)
+
+    def test_selected_text_and_original_ids_only(self):
+        model = AsyncMock(return_value='40 people were recruited [P2].')
+        with patch.object(pmc.llm, 'chat_once', model):
+            result = asyncio.run(pmc.analyze(self.reading(mode='selection', selection=self.selection), self.settings))
+        context = model.await_args.args[3][-1]['content']
+        self.assertNotIn('Not selected', context)
+        self.assertNotIn('screening', context)
+        self.assertNotIn('association', context)
+        self.assertIn('[P1] Methods\nprovided consent.', context)
+        self.assertIn('[P2] Results\nA cohort of 40 was recruited.', context)
+        self.assertIn('网页选区，共 2 段', result['markdown'])
+        self.assertEqual(main.list_meta(), [])
+
+    def test_paired_browser_reads_then_archives_via_public_routes(self):
+        local = self.enterContext(TestClient(main.app, base_url='http://127.0.0.1:8765'))
+        code = local.post('/api/pmc-browser/pair', headers={'X-BioReader-Client': 'settings'}).json()['code']
+        self.addCleanup(local.delete, '/api/pmc-browser/pair', headers={'X-BioReader-Client': 'settings'})
+        headers = {'Authorization': 'Bearer ' + code.rsplit(':', 1)[1], 'Origin': 'chrome-extension://' + 'a'*32}
+        request = {'mode': 'selection', 'article': self.article, 'selection': self.selection, 'question': '样本量？'}
+        with (patch.object(main, 'load_settings', return_value=self.settings),
+              patch.object(pmc.llm, 'chat_once', AsyncMock(return_value='样本量为 40 [P2]。'))):
+            response = local.post('/api/pmc-browser/analyze', json=request, headers=headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        request.update(response.json())
+        saved = local.post('/api/pmc-browser/save', json=request, headers=headers)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        note = local.get('/api/papers/' + saved.json()['paperId']).json()['pmc_browser_notes'][0]
+        self.assertEqual(note['question'], '样本量？')
+        self.assertEqual(note['markdown'], request['markdown'])
+
+    def test_invalid_ranges_identifiers_and_citations(self):
+        for selection in (None, {'paragraphIds': ['P1', 'P3'], 'text': 'association'},
+                          {'paragraphIds': ['P2', 'P1'], 'text': 'A cohort'},
+                          {'paragraphIds': ['P2'], 'text': 'Another article'},
+                          {'paragraphIds': ['P1', 'P2'], 'text': 'provided consent.'}):
+            with self.subTest(selection=selection), self.assertRaises(HTTPException):
+                self.reading(mode='selection', selection=selection).passages()
+        for values in ({'url': self.article['url'].replace('12345', '321')},
+                       {'url': 'https://example.com/'}, {'doi': 'fake DOI'},
+                       {'paragraphs': self.article['paragraphs'] + [self.article['paragraphs'][0]]}):
+            with self.subTest(values=values), self.assertRaises(ValidationError):
+                self.reading(article={**self.article, **values})
+        for response in ('No cited paragraph', 'Mixed [P1][P3]', 'Unsupported range [P1–P999] and [P2]'):
+            with (self.subTest(response=response), patch.object(pmc.llm, 'chat_once', AsyncMock(return_value=response)),
+                  self.assertRaises(HTTPException) as raised):
+                asyncio.run(pmc.analyze(self.reading(mode='selection', selection=self.selection), self.settings))
+            self.assertEqual(raised.exception.status_code, 502)
+        with self.assertRaises(HTTPException):
+            self.save(mode='selection', selection=self.selection, markdown='Invalid [P3]')
+        self.assertEqual(main.list_meta(), [])
+
+    def test_grouped_model_citations_are_saved_as_individual_references(self):
+        with patch.object(pmc.llm, 'chat_once', AsyncMock(return_value='Evidence [P1, P2]')):
+            result = asyncio.run(pmc.analyze(self.reading(), self.settings))
+        self.assertIn('Evidence [P1][P2]', result['markdown'])
+        saved = self.save(markdown=result['markdown'])
+        note = main.get_paper(saved['paperId'])['pmc_browser_notes'][0]
+        self.assertEqual([p['id'] for p in note['sources']], ['P1', 'P2'])
+
+    def test_long_article_maps_all_paragraphs_and_retains_evidence_ids(self):
+        paragraphs = [{'id': f'P{i}', 'section': 'Results', 'text': f'MARKER{i} ' + 'x' * 2900} for i in range(1, 8)]
+        calls = []
+
+        async def summarize(_url, _key, _model, messages, **kwargs):
+            material = messages[-1]['content'].split('<资料>\n', 1)[1].split('\n</资料>', 1)[0]
+            calls.append(material)
+            refs = pmc.CITATION.findall(material)
+            return 'Evidence ' + ''.join('[' + ref + ']' for ref in refs)
+
+        with patch.object(pmc.llm, 'chat_once', summarize):
+            result = asyncio.run(pmc.analyze(self.reading(article={**self.article, 'paragraphs': paragraphs}),
+                                             {**self.settings, 'max_chars': 5000}))
+        self.assertEqual(len(calls), 8)
+        for i in range(1, 8):
+            self.assertTrue(any(f'MARKER{i} ' in c for c in calls[:-1]))
+            self.assertIn(f'[P{i}]', calls[-1])
+        self.assertIn('7 组整理后综合', result['markdown'])
+        self.assertIn('[P7]', result['markdown'])
+
+    def test_save_retry_race_and_desktop_reopen_preserve_pdf_notes(self):
+        paper = main.create_identifier_paper({'doi': '10.1234/cohort', 'title': 'Original title'})
+        self.client.patch('/api/papers/' + paper['id'], json={'notes': 'my private notes'}).raise_for_status()
+        with ThreadPoolExecutor(4) as pool:
+            results = list(pool.map(lambda _: self.save(mode='selection', selection=self.selection), range(8)))
+        self.assertEqual({r['paperId'] for r in results}, {paper['id']})
+        self.assertEqual(sum(not r['duplicate'] for r in results), 1)
+        self.assertEqual(main.app.state.pmc_last_save[0], paper['id'])
+        self.save(markdown='Another reading [P3]')
+        saved = self.client.get('/api/papers/' + paper['id']).json()
+        self.assertEqual((saved['title'], saved['notes'], saved['pmcid'], saved['pmid']),
+                         ('Original title', 'my private notes', 'PMC12345', '98765'))
+        self.assertEqual(len(saved['pmc_browser_notes']), 2)
+        note = saved['pmc_browser_notes'][0]
+        self.assertEqual(note['selection'], self.selection['text'])
+        self.assertEqual(note['sources'], [{'id': 'P2', 'text': 'A cohort of 40 was recruited.',
+                                            'section': 'Results', 'anchor': 'results-1'}])
+        self.assertNotIn('pmc_browser_notes', self.client.get('/api/papers').json()[0])
+        self.assertEqual(len(main.list_meta()), 1)
+
+    def test_new_pmc_only_and_legacy_url_match(self):
+        self.article.pop('pmid')
+        self.article.pop('doi')
+        pid = self.save()['paperId']
+        self.assertTrue(self.save()['duplicate'])
+        saved = main.read_meta(main.paper_dir(pid))
+        self.assertEqual((saved['source'], saved['has_file'], saved['url']), ('url', False, self.article['url']))
+        del saved['pmcid']
+        main.write_meta(main.paper_dir(pid), saved)
+        self.assertTrue(self.save()['duplicate'])
+        self.assertEqual(main.read_meta(main.paper_dir(pid))['pmcid'], self.article['pmcid'])
+
+    def test_stale_metadata_write_does_not_overwrite_archives_or_load_them_for_listing(self):
+        paper = main.create_identifier_paper({'doi': '10.1234/cohort', 'title': 'Original title'})
+        directory = main.paper_dir(paper['id'])
+        stale = main.read_meta(directory)
+        self.save()
+        self.save(markdown='Second result [P1]')
+        stale['notes'] = 'An edit started before the browser save'
+        main.write_meta(directory, stale)
+        with patch.object(pmc, 'read_archive', side_effect=AssertionError('listing loaded excerpts')):
+            self.assertEqual([r['id'] for r in main.list_meta()], [paper['id']])
+        self.assertNotIn('pmc_browser_notes', main._raw_meta(directory))
+        reopened = main.get_paper(paper['id'])
+        self.assertEqual(reopened['notes'], stale['notes'])
+        self.assertEqual([r['markdown'] for r in reopened['pmc_browser_notes']],
+                         ['Study result [P2]', 'Second result [P1]'])
+
+    def test_legacy_archive_migration_is_retryable_and_stale_snapshot_cannot_revive_it(self):
+        pid = self.save()['paperId']
+        directory = main.paper_dir(pid)
+        archive = directory/(pmc.ARCHIVE + '.json')
+        legacy = json.loads(archive.read_text('utf-8'))
+        main.atomic_json(directory/'meta.json', {**main._raw_meta(directory), 'pmc_browser_notes': legacy})
+        archive.unlink()
+        stale = main.read_meta(directory)
+        self.assertEqual(main.get_paper(pid)['pmc_browser_notes'], legacy)
+        with patch.object(main, 'write_meta', side_effect=OSError('disk full')), self.assertRaises(OSError):
+            self.save(markdown='Second result [P1]')
+        self.assertEqual(len(main.get_paper(pid)['pmc_browser_notes']), 2)
+        self.assertTrue(self.save(markdown='Second result [P1]')['duplicate'])
+        main.write_meta(directory, stale)
+        self.assertNotIn('pmc_browser_notes', main._raw_meta(directory))
+        self.assertEqual(len(main.get_paper(pid)['pmc_browser_notes']), 2)
+
+    def test_damaged_sidecar_is_visible_and_never_replaced(self):
+        pid = self.save()['paperId']
+        directory = main.paper_dir(pid)
+        archive = directory/(pmc.ARCHIVE + '.json')
+        for corrupted in (b'{not json', b'[{"id":"invalid"}]', b'null'):
+            with self.subTest(corrupted=corrupted):
+                archive.write_bytes(corrupted)
+                opened = self.client.get('/api/papers/' + pid)
+                self.assertEqual(opened.status_code, 200)
+                self.assertIn(pmc.ARCHIVE, [w['kind'] for w in opened.json()['storage_warnings']])
+                self.client.patch('/api/papers/' + pid, json={'notes': 'A normal edit'}).raise_for_status()
+                with self.assertRaises(HTTPException) as error:
+                    self.save(markdown='Second result [P1]')
+                self.assertEqual(error.exception.status_code, 409)
+                self.assertEqual(archive.read_bytes(), corrupted)
+
+    def test_new_paper_failure_leaves_no_partial_entry(self):
+        for module, method in ((pmc, 'atomic_json'), (main, 'write_meta')):
+            with (self.subTest(method=method), patch.object(module, method, side_effect=OSError('disk full')),
+                  self.assertRaises(OSError)):
+                self.save()
+            self.assertEqual(list(main.PAPERS_DIR.iterdir()), [])
+        self.assertFalse(self.save()['duplicate'])
+        self.assertTrue(self.save()['duplicate'])
+
+    def test_conflicting_or_trashed_identity_never_recreates_or_merges(self):
+        first = main.create_identifier_paper({'pmid': '98765', 'title': 'Old PMID record'})
+        second = main.create_identifier_paper({'doi': '10.1234/cohort', 'title': 'Old DOI record'})
+        with self.assertRaises(HTTPException) as conflict:
+            self.save()
+        self.assertEqual(conflict.exception.status_code, 409)
+        self.assertNotIn('pmc_browser_notes', main.read_meta(main.paper_dir(first['id'])))
+        self.client.delete('/api/papers/' + second['id']).raise_for_status()
+        with self.assertRaises(HTTPException):
+            self.save()
+        self.client.delete('/api/trash/' + second['id']).raise_for_status()
+        self.article['pmcid'] = 'PMC345'
+        self.article['url'] = 'https://pmc.ncbi.nlm.nih.gov/articles/PMC345/'
+        saved = main.read_meta(main.paper_dir(first['id']))
+        saved['pmcid'] = 'PMC987'
+        main.write_meta(main.paper_dir(first['id']), saved)
+        with self.assertRaises(HTTPException):
+            self.save()
+        self.assertEqual(len(main.list_meta()), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,39 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {connectionFrom, pmcidForUrl, markdownFile} from '../reader.mjs';
+
+test('restrict article and desktop locations', () => {
+  assert.equal(pmcidForUrl('https://pmc.ncbi.nlm.nih.gov/articles/PMC123/#results'), 'PMC123');
+  for (const address of ['http://pmc.ncbi.nlm.nih.gov/articles/PMC123', 'https://fake.example/articles/PMC123',
+    'https://pmc.ncbi.nlm.nih.gov/articles/PMC123/pdf/paper.pdf', 'https://pmc.ncbi.nlm.nih.gov:8443/articles/PMC123']) {
+    assert.equal(pmcidForUrl(address), '');
+  }
+  const token = 'f'.repeat(64);
+  assert.deepEqual(connectionFrom('BR1:65000:' + token), {origin:'http://127.0.0.1:65000',token});
+  for (const port of ['0', '-1', '65536', 'example.com']) assert.throws(() => connectionFrom('BR1:' + port + ':' + token));
+  assert.throws(() => connectionFrom('BR1:665:' + token + '/leak'));
+});
+
+test('Markdown keeps the selected passage and only the cited paper paragraphs', () => {
+  const article = {pmcid:'PMC123', title:'Original', doi:'10.1016/test', pmid:'101',
+    paragraphs:[{id:'P1',section:'Examples',text:'first'}, {id:'P2',section:'Results',text:'measured <3 & >1',anchor:'fig 2'}]};
+  const record = {mode:'selection', question:'Why?', selection:{text:'<sample>'},
+    markdown:'A result [P2]. Again [P2]. Unknown [P9].', created:Date.UTC(2026, 0, 15)};
+  const report = markdownFile(record, article);
+  assert.match(report.filename, /^PMC123-选段提问-.*\.md$/);
+  for (const item of ['Why?', '&lt;sample&gt;', 'DOI：10.1016/test', 'PMID：101', 'measured &lt;3 &amp; &gt;1', '#fig%202']) {
+    assert.ok(report.text.includes(item), item);
+  }
+  assert.equal(report.text.match(/### P2/g).length, 1);
+  assert.ok(report.text.includes('[P2]: <https://pmc.ncbi.nlm.nih.gov/articles/PMC123/#fig%202:~:text='));
+  assert.doesNotMatch(report.text, /### P1|### P9/);
+});
+
+test('the portable safe Markdown renderer is identical to BioReader desktop', async () => {
+  for (const [name, source] of [['marked.min.js','vendor/marked.min.js'], ['safe-markdown.js','safe-markdown.js'], ['LICENSE-marked.md','vendor/LICENSE-marked.md']]) {
+    const copy = await readFile(new URL('../vendor/' + name, import.meta.url));
+    const desktop = await readFile(new URL('../../app/frontend/' + source, import.meta.url));
+    assert.deepEqual(copy, desktop, name);
+  }
+});

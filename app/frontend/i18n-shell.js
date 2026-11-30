@@ -1,6 +1,13 @@
 (function (global) {
   'use strict';
   global.BioI18n.register({
+    'PMC 网页解读': 'PMC web readings', 'PMC 浏览器插件': 'PMC browser extension',
+    '在 Chrome 或 Edge 的 BioReader 侧栏粘贴连接码。重启 BioReader 后需重新连接。': 'Paste the code in the BioReader sidebar in Chrome or Edge. Pair again after restarting BioReader.',
+    '获取连接码': 'Get pairing code', '断开插件连接': 'Disconnect extensions', '插件连接码': 'Pairing code',
+    '连接码已复制': 'Pairing code copied', '请复制选中的连接码': 'Copy the selected pairing code',
+    '插件连接已断开': 'Extensions disconnected', '获取连接码失败，请重试': 'Could not get a code. Please retry.',
+    '断开连接失败，请重试': 'Could not disconnect. Please retry.', '整篇解读': 'Article reading',
+    '选段解读': 'Passage reading', '查看引用原文': 'View cited passages', '在 PMC 打开原文': 'Open article on PMC',
     '库总览':'Library overview',
     '批量标签':'Bulk tags', '为当前结果加标签':'Tag these results', '要添加的标签':'Tag to add',
     '实验组（分子）':'Test group (numerator)', '参照组（分母）':'Reference group (denominator)',

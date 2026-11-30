@@ -82,6 +82,10 @@
 | --- | --- | --- |
 | [![补图 S1 显示配对组和仅取原发灶的对照组](docs/screenshots/comparison-supplement.png)](docs/screenshots/comparison-supplement.png) | [![证据卡保留完整配对人数、原句和补充 PDF 第 1 页](docs/screenshots/comparison-evidence.png)](docs/screenshots/comparison-evidence.png) | [![跨篇比较中的配对人数与对应证据](docs/screenshots/comparison-draft.png)](docs/screenshots/comparison-draft.png) |
 
+#### 在 Chrome 或 Edge 里解读 PMC 全文
+
+在 PMC 原网页旁打开 BioReader 侧栏，配置插件自己的 DeepSeek 或智谱 API Key，就可以整篇解读、对选段提问、点击引用返回原文，并下载 Markdown。桌面版可选，连接后还可以使用桌面模型，或把插件解读保存到对应的文献。[安装与使用](browser-extension/README.md)
+
 #### 用链接收集论文
 
 在侧栏「编号 / 链接」粘贴文章网页或 PDF 直链，也可混合输入 DOI 和 PMID。确认题名和课题后点击「加入所选文献」。链接条目会尝试获取缺少的正文，已有题录可直接补 PDF。获取失败时可保留题录并单篇重试。[文献收集与下载](app/README.md#文献收集与下载)
