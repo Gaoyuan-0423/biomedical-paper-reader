@@ -7,14 +7,36 @@
 <link rel="stylesheet" href="panel.css">
 <script defer src="vendor/marked.min.js"></script>
 <script defer src="vendor/safe-markdown.js"></script>
+<script src="panel-typography.mjs" type="module"></script>
 <script src="panel.js" type="module"></script>
 </head>
 <body>
 <header class="app-bar">
   <div class="brand"><span aria-hidden="true">B</span> BioReader</div>
-  <button type="button" id="connection-toggle" aria-expanded="false" aria-controls="connection">设置</button>
+  <div class="row app-tools">
+    <button type="button" id="font-toggle" aria-expanded="false" aria-controls="font-settings">字体</button>
+    <button type="button" id="connection-toggle" aria-expanded="false" aria-controls="connection">设置</button>
+  </div>
 </header>
 <main>
+  <section id="font-settings" aria-label="阅读字体" hidden>
+    <fieldset>
+      <legend>解读侧栏</legend>
+      <div class="font-fields">
+        <label>字号<select id="panel-font-size"></select></label>
+        <label>字体<select id="panel-font-family"></select></label>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>PMC 原文</legend>
+      <div class="font-fields">
+        <label>字号<select id="article-font-size"></select></label>
+        <label>字体<select id="article-font-family"></select></label>
+      </div>
+    </fieldset>
+    <button type="button" class="text-button" id="font-reset">恢复默认字体和字号</button>
+    <p class="status" id="font-status" role="status"></p>
+  </section>
   <section id="connection" hidden>
     <label for="model-mode">解读模型</label>
     <select id="model-mode">

@@ -1,0 +1,17 @@
+/* Identifies this sheet even after the extension service worker has restarted. */
+:root { --bioreader-pmc-type-sheet: 1; }
+
+@media screen {
+  [data-bioreader-pmc-size] :is(h1,h2,h3,h4,h5,h6,p,.p,li,dt,dd,td,th,blockquote,figcaption,.caption):not(:is(nav,header,footer,aside,dialog,[role="navigation"]) *) {
+    font-size: calc(var(--bioreader-pmc-size) * var(--bioreader-pmc-heading-scale, 1)) !important;
+    line-height: 1.55 !important;
+  }
+  [data-bioreader-pmc-size] h1 { --bioreader-pmc-heading-scale: 1.6; }
+  [data-bioreader-pmc-size] h2 { --bioreader-pmc-heading-scale: 1.4; }
+  [data-bioreader-pmc-size] h3 { --bioreader-pmc-heading-scale: 1.25; }
+  [data-bioreader-pmc-size] h4 { --bioreader-pmc-heading-scale: 1.15; }
+  [data-bioreader-pmc-size] h5 { --bioreader-pmc-heading-scale: 1.08; }
+  [data-bioreader-pmc-family] :is(h1,h2,h3,h4,h5,h6,p,.p,li,dt,dd,td,th,blockquote,figcaption,.caption):not(:is(nav,header,footer,aside,dialog,[role="navigation"]) *) {
+    font-family: var(--bioreader-pmc-family) !important;
+  }
+}

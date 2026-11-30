@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BioReader · PMC 文献解读",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "minimum_chrome_version": "116",
   "description": "在 PMC 原文旁速读、精读或对选段提问，点击引用返回原文，下载 Markdown 或保存到 BioReader。",
   "permissions": [
@@ -16,7 +16,8 @@
     "default_title": "打开 BioReader 文献解读"
   },
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background.js",
+    "type": "module"
   },
   "side_panel": {
     "default_path": "panel.html"
