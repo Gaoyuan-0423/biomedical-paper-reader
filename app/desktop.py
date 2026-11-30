@@ -51,6 +51,8 @@ def protect_local_service(app, port):
     async def local_session(request, call_next):
         if request.headers.get("host") != authority:
             return PlainTextResponse("Forbidden", status_code=403)
+        if request.url.path in getattr(app.state, 'pmc_extension_paths', ()):
+            return await call_next(request)
         supplied_origin = request.headers.get("origin")
         fetch_site = request.headers.get("sec-fetch-site", "").lower()
         if (supplied_origin and supplied_origin != origin) or fetch_site in {"cross-site", "same-site"}:

@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "BioReader · PMC 文献解读",
+  "version": "0.2.0",
+  "minimum_chrome_version": "116",
+  "description": "在 PMC 原文旁独立解读论文、对选段提问、点击引文并下载 Markdown，也可将解读保存到 BioReader。",
+  "permissions": [
+    "sidePanel",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://pmc.ncbi.nlm.nih.gov/*"
+  ],
+  "action": {
+    "default_title": "打开 BioReader 文献解读"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "optional_host_permissions": [
+    "https://api.deepseek.com/*",
+    "https://open.bigmodel.cn/*",
+    "http://127.0.0.1/*"
+  ]
+}

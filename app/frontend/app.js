@@ -447,6 +447,7 @@
 
   function closeSettings() {
     if (window.BioZotero) window.BioZotero.closeSettings();
+    window.BioPmcBrowser?.hideCode();
     closeModal('settings-modal');
   }
 
@@ -641,6 +642,7 @@
     const summary = Object.assign({}, paper);
     preserveNewerTags(summary);
     delete summary.notes;
+    delete summary.pmc_browser_notes;
     delete summary.claim_reviews;
     delete summary.notes_figure_coverage;
     delete summary.abstract;
@@ -848,6 +850,7 @@
     $('btn-capture-evidence').disabled = !state.current;
     const paper = state.current;
     window.BioLocalZotero?.renderNotes(paper);
+    window.BioPmcBrowser?.render(paper);
     const head = $('paper-head');
     if (!paper) { head.hidden = true; return; }
     head.hidden = false;
@@ -3051,6 +3054,17 @@
       }
     });
     $('btn-settings').addEventListener('click', openSettings);
+    window.BioPmcBrowser?.init(async () => {
+      const paper = state.current;
+      await loadPapers();
+      if (paper && state.current === paper) {
+        const fresh = await api.paper(paper.id);
+        if (state.current === paper) {
+          paper.pmc_browser_notes = fresh.pmc_browser_notes;
+          window.BioPmcBrowser.render(paper);
+        }
+      }
+    });
     $('btn-zotero-import').addEventListener('click', () => window.BioZotero?.open());
     $('btn-library-search').addEventListener('click', () => window.BioLibrarySearch?.open(state.query, window.BioProjects?.activeId()));
     $('status-pill').addEventListener('click', openSettings);

@@ -171,7 +171,7 @@
           <div class="note-review-actions"><button id="notes-complete" class="btn btn-ghost" hidden><span data-i18n="已手动补完笔记">已手动补完笔记</span></button><button id="notes-reviewed" class="btn btn-ghost" hidden><span data-i18n="已核对新材料">已核对新材料</span></button></div>
         </div>
         <div class="report-review-tools" id="report-review-tools" hidden><button class="btn btn-ghost" type="button" id="report-claim" data-i18n="核对这句话">核对这句话</button><button class="btn btn-ghost" type="button" id="report-coverage" data-i18n="本次读图">本次读图</button></div>
-        <div class="tab-body" id="tab-preview" role="tabpanel" aria-labelledby="view-preview"><article class="markdown-body" id="preview"><div class="empty notes-empty"><div class="empty-symbol"><svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg></div><h2 class="empty-title"><span data-i18n="把阅读，变成自己的思考">把阅读，变成自己的思考</span></h2><p class="empty-copy"><span data-i18n="选择文献后生成结构化阅读笔记，">选择文献后生成结构化阅读笔记，</span><br><span data-i18n="也可以在「编辑」中记录你的想法。">也可以在「编辑」中记录你的想法。</span></p><div class="empty-steps"><span><b>01</b><span data-i18n="理解研究问题">理解研究问题</span></span><span><b>02</b><span data-i18n="核对图表证据">核对图表证据</span></span><span><b>03</b><span data-i18n="留下你的判断">留下你的判断</span></span></div></div></article></div>
+        <div class="tab-body" id="tab-preview" role="tabpanel" aria-labelledby="view-preview"><section id="pmc-saved-readings" aria-label="PMC 网页解读" data-i18n-aria-label="PMC 网页解读" hidden><h3 data-i18n="PMC 网页解读">PMC 网页解读</h3><div></div></section><article class="markdown-body" id="preview"><div class="empty notes-empty"><div class="empty-symbol"><svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg></div><h2 class="empty-title"><span data-i18n="把阅读，变成自己的思考">把阅读，变成自己的思考</span></h2><p class="empty-copy"><span data-i18n="选择文献后生成结构化阅读笔记，">选择文献后生成结构化阅读笔记，</span><br><span data-i18n="也可以在「编辑」中记录你的想法。">也可以在「编辑」中记录你的想法。</span></p><div class="empty-steps"><span><b>01</b><span data-i18n="理解研究问题">理解研究问题</span></span><span><b>02</b><span data-i18n="核对图表证据">核对图表证据</span></span><span><b>03</b><span data-i18n="留下你的判断">留下你的判断</span></span></div></div></article></div>
         <div class="tab-body" id="tab-chat" role="tabpanel" aria-labelledby="view-chat" hidden><div id="chat-panel"></div></div>
         <div class="tab-body" id="tab-edit" role="tabpanel" aria-labelledby="view-edit" hidden><textarea id="editor" aria-label="Markdown 笔记" spellcheck="false" placeholder="记下研究问题、关键证据，以及你的思考…&#10;&#10;支持 Markdown，编辑后自动保存。" data-i18n-aria-label="Markdown 笔记" data-i18n-placeholder="记下研究问题、关键证据，以及你的思考…
 
@@ -250,6 +250,13 @@
           <input id="set-direction" type="text" placeholder="如：胃癌腹膜转移微环境、CAF–巨噬细胞互作、免疫治疗应答预测" data-i18n-placeholder="如：胃癌腹膜转移微环境、CAF–巨噬细胞互作、免疫治疗应答预测">
           <small><span data-i18n="写入阅读提示词，结合你的研究方向分析相关性。">写入阅读提示词，结合你的研究方向分析相关性。</span></small>
         </label>
+        <details class="zotero-settings-section" id="pmc-settings"><summary data-i18n="PMC 浏览器插件">PMC 浏览器插件</summary>
+          <p class="hint" data-i18n="在 Chrome 或 Edge 的 BioReader 侧栏粘贴连接码。重启 BioReader 后需重新连接。">在 Chrome 或 Edge 的 BioReader 侧栏粘贴连接码。重启 BioReader 后需重新连接。</p>
+          <button type="button" class="btn" id="pmc-pair" data-i18n="获取连接码">获取连接码</button>
+          <button type="button" class="btn btn-ghost" id="pmc-revoke" data-i18n="断开插件连接">断开插件连接</button>
+          <input id="pmc-pair-code" type="text" readonly autocomplete="off" spellcheck="false" aria-label="插件连接码" data-i18n-aria-label="插件连接码" hidden>
+          <small id="pmc-pair-status" role="status"></small>
+        </details>
         <details class="zotero-settings-section" id="zotero-settings-details"><summary><span data-i18n="Zotero MCP 连接">Zotero MCP 连接</span></summary><div id="zotero-settings"></div></details>
       </div>
       <div class="modal-foot">
@@ -448,6 +455,7 @@
   <script src="figure-deck.js"></script>
   <script src="figure-shelf.js"></script>
   <script src="chat.js?v=20261105-v0110"></script>
+  <script src="pmc-browser.js"></script>
   <script src="zotero-local.js"></script>
   <script src="zotero.js?v=20261105-v0110"></script>
   <script src="saved-pubmed.js"></script>
