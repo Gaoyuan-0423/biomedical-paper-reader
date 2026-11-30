@@ -109,6 +109,10 @@ async function nativeTest(channel) {
     await wait(async () => !await run('visible','#connection'), 'connection saved');
     await click('#analyze');
     await contains('#answer .ref','P2');
+    // This fixture also models a previously installed desktop which ignores reading_depth.
+    assert.equal(backend.received[0].reading_depth,'quick');
+    await contains('#analysis-status','通用的全文解读');
+    await contains('#history option','全文解读');
     assert.equal(await run('count','#answer img'),0);
     assert.equal(await run('text','#answer h2'),'Findings');
     await click('#answer .ref');

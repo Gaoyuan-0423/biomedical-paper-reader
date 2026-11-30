@@ -92,6 +92,7 @@ test('missing permissions, invalid settings and stale selections never reach a p
     await assert.rejects(analyzeWithModel({...selected, selection: range}, config, key, offline), /选/);
   }
   await assert.rejects(analyzeWithModel({...input, article: {...article, pmcid: 'PMC111'}}, config, key, offline), /PMC/);
+  await assert.rejects(analyzeWithModel({...input, reading_depth: 'turbo'}, config, key, offline), /速读或精读/);
   assert.equal(calls, 0);
 });
 
@@ -121,7 +122,70 @@ test('long articles process every source and synthesize only validated reference
   await assert.rejects(analyzeWithModel(source, config, key, {
     fetchImpl: async () => { calls++; return reply('Forged [P2]'); },
   }), /引用/);
-  assert.equal(calls, 1);
+  assert.equal(calls, 2);
+});
+
+test('quick and deep use different prompts and report the material actually read', async () => {
+  const sections = {0: 'Abstract', 12: 'Methods', 24: 'Results', 36: 'Limitations', 42: 'Discussion', 49: 'Conclusions'};
+  const paragraphs = Array.from({length: 51}, (_, i) => ({id: 'P' + (i + 1), section: sections[i] || '专题',
+    text: 'START' + i + ' ' + 'a'.repeat(950) + 'END' + i}));
+  for (const [depth, sources] of [['quick', paragraphs], ['quick', article.paragraphs], ['deep', article.paragraphs]]) {
+    let calls = 0;
+    const answer = await analyzeWithModel({...input, reading_depth: depth, article: {...article, paragraphs: sources}}, config, key, {
+      fetchImpl: async (_, options) => {
+        calls++;
+        const {messages, max_tokens} = JSON.parse(options.body);
+        assert.equal(max_tokens, depth === 'quick' ? 8192 : 16384);
+        const prompt = messages[1].content;
+        assert.match(prompt, depth === 'quick' ? /速读.*300 字/ : /精读.*设计与方法/);
+        const material = prompt.split('<资料>\n')[1].split('\n</资料>')[0];
+        if (sources === paragraphs) {
+          assert.ok(material.length <= 12000);
+          const ids = [...material.matchAll(/^\[P(\d+)\]/gm)].map(m => Number(m[1]));
+          assert.equal(ids.length, 12);
+          assert.deepEqual(ids, [...ids].sort((a,b) => a-b));
+          for (const index of Object.keys(sections).map(Number)) assert.ok(ids.includes(index + 1));
+          assert.ok(!material.includes('END'));
+        } else {
+          for (const p of sources) assert.ok(material.includes(p.text));
+        }
+        return reply('证据 [P1]。');
+      },
+    });
+    assert.equal(calls, 1);
+    if (sources === paragraphs) assert.match(answer.markdown, /共 51 段，速读节选其中 12 段（长段取段首）/);
+    else assert.match(answer.markdown, /共 3 段。/);
+  }
+});
+
+test('normalizes lists and ranges only when every expanded paragraph is in the current batch', async () => {
+  const text = '结果 【ｐ１–Ｐ３】，另见 ［ P1，p 2、3 ］。参见 `[p3]`。蛋白 (p53)。';
+  const answer = await analyzeWithModel(input, config, key, {fetchImpl: async () => reply(text)});
+  assert.ok(answer.markdown.endsWith('结果 [P1][P2][P3]，另见 [P1][P2][P3]。参见 [P3]。蛋白 (p53)。'));
+  const sparse = {...input, article: {...article, paragraphs: [article.paragraphs[0], article.paragraphs[2]]}};
+  await assert.rejects(analyzeWithModel(sparse, config, key, {fetchImpl: async () => reply('证据 [P1–P3]。')}),
+    /P2 不在本次/);
+});
+
+test('repairs just the failing group once, keeping the other summaries and checking the new citations', async () => {
+  const paragraphs = Array.from({length: 2}, (_, i) => ({id: 'P' + (41 + i), text: '龙'.repeat(14000) + i}));
+  const inputs = [];
+  const replies = ['First [P41]', 'Wrong [P7]', 'Second [P42]', 'Both [P41-42]'];
+  const result = await analyzeWithModel({...input, reading_depth: 'deep', article: {...article, paragraphs}}, config, key, {
+    fetchImpl: async (_, options) => {
+      const {messages} = JSON.parse(options.body);
+      const index = inputs.length;
+      assert.ok(!messages[0].content.includes('[P7]'));
+      assert.match(messages[0].content, index === 0 ? /\[P41\]/ : /\[P42\]/);
+      if (index === 2) assert.match(messages[0].content, /上次答复/);
+      inputs.push(messages[1].content);
+      return reply(replies[index]);
+    },
+  });
+  assert.equal(inputs.length, 4);
+  assert.equal(inputs[1], inputs[2]);
+  assert.ok(!inputs[3].includes('Wrong'));
+  assert.ok(result.markdown.endsWith('Both [P41][P42]'));
 });
 
 test('a citation before a parenthesized confidence interval remains clickable', async () => {
@@ -142,8 +206,15 @@ test('reject unsupported paragraph references and do not publish partial or reas
   for (const [make, error] of [
     [() => reply('An invalid source [P99]'), /引用/],
     [() => reply('No source'), /引用/],
-    [() => reply('Range [P1–P3] and [P2]'), /引用/],
+    [() => reply('Range [P3–P1] and [P2]'), /引用区间倒序/],
+    [() => reply('Range [P1–100000] and [P2]'), /过长/],
+    [() => reply('Malformed [P1 or P2] and [P2]'), /引用格式/],
+    [() => reply('Range ［P1-P3】 and [P2]'), /括号不成对/],
+    [() => reply('证据 [P1] 与 [P99'), /括号不成对/],
     [() => reply('See [P2](https://unrelated.invalid/)'), /引用/],
+    [() => reply('[证据 [P1]](https://unrelated.invalid/)'), /Markdown 链接/],
+    [() => reply('[P2][source]\n\n[source]: https://unrelated.invalid/'), /Markdown 链接/],
+    [() => reply('[P2]\n\n[P2]: https://unrelated.invalid/'), /Markdown 链接/],
     [() => reply('Incomplete [P1]', 'length'), /上限/],
     [() => reply('Filtered [P1]', 'content_filter'), /未完成/],
     [() => reply('  '), /回答正文/],

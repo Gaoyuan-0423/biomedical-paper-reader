@@ -52,6 +52,12 @@ function quoteText(value) {
   ).join('\n');
 }
 
+export function articleReadingLabel(depth) {
+  if (depth === 'quick') return '全文速读';
+  if (depth === 'deep') return '全文精读';
+  return '全文解读';
+}
+
 export function markdownFile(record, article) {
   const url = 'https://pmc.ncbi.nlm.nih.gov/articles/' + article.pmcid + '/';
   const lines = ['# ' + article.title, '', 'PMC 原文：' + url];
@@ -64,7 +70,8 @@ export function markdownFile(record, article) {
   // Reference definitions make the same short markers clickable in standalone Markdown.
   // Separate adjacent markers so a Markdown parser cannot interpret [P1][P2] as one link.
   const linkedText = record.markdown.trim().replace(/\[(P[1-9]\d*)\](?=\[P[1-9]\d*\])/g, '[$1] ');
-  lines.push('', '## ' + (record.mode === 'article' ? '全文解读' : '选段解读'), '', linkedText);
+  const articleLabel = articleReadingLabel(record.reading_depth);
+  lines.push('', '## ' + (record.mode === 'article' ? articleLabel : '选段解读'), '', linkedText);
   const cited = new Set(citations(record.markdown));
   const sources = article.paragraphs.filter(p => cited.has(p.id));
   if (sources.length) lines.push('', '## 引用的原文段落');
@@ -77,7 +84,7 @@ export function markdownFile(record, article) {
     lines.push('', '[' + p.id + ']: <' + href + '>', '', '### ' + p.id + (p.section ? ' · ' + p.section : ''),
       '', '[PMC 原文](<' + href + '>)', '', quoteText(p.text));
   }
-  const filename = article.pmcid + '-' + (record.mode === 'article' ? '全文解读' : '选段提问') + '-' +
+  const filename = article.pmcid + '-' + (record.mode === 'article' ? articleLabel : '选段提问') + '-' +
     new Date(record.created).toISOString().replace(/\.\d{3}Z$/, 'Z').replace(/:/g, '-') + '.md';
   return {text: lines.join('\n') + '\n', filename};
 }

@@ -34,7 +34,8 @@
     if (box.hidden) return;
     for (const record of [...records].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))) {
       const item = el('details');
-      const kind = ui.t(record.mode === 'article' ? '整篇解读' : '选段解读');
+      const depths = {quick: '全文速读', deep: '全文精读'};
+      const kind = ui.t(record.mode === 'article' ? depths[record.reading_depth] || '整篇解读' : '选段解读');
       item.append(el('summary', [record.question || kind, record.created_at?.slice(0, 10)].filter(Boolean).join(' · ')));
       item.addEventListener('toggle', () => {
         if (!item.open || item.children.length > 1) return;

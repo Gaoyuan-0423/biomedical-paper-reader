@@ -182,17 +182,28 @@ async function run(channel) {
     await panel.status('analysis-status','已保存本机连接码');
     await panel.click('analyze');
     await panel.status('answer','测试全文回答');
+    await panel.status('history','全文速读');
     await panel.evaluate("document.querySelector('#answer .ref').click()");
     await panel.status('record-status','已在原文中定位');
     assert.equal(await pmc.evaluate(() => document.getAnimations().filter(a => a.id === 'bioreader-pmc-citation').length), 1);
     await panel.click('download');
     const filename = await until(() => fs.readdirSync(downloads).find(n => n.endsWith('.md')), 'downloaded Markdown');
     const md = fs.readFileSync(path.join(downloads, filename),'utf8');
-    for (const expected of ['GenBank', pageUrl, '测试全文回答', '引用的原文段落']) assert.ok(md.includes(expected));
+    for (const expected of ['GenBank', pageUrl, '全文速读', '测试全文回答', '引用的原文段落']) assert.ok(md.includes(expected));
     await panel.click('save');
     await panel.status('record-status','已保存到 BioReader');
     await panel.click('save');
     await panel.status('record-status','找到相同解读');
+
+    await panel.click('deep-mode');
+    await panel.status('analyze','开始精读');
+    await panel.click('analyze');
+    await panel.status('history','全文精读');
+    await panel.click('download');
+    const deepFile = await until(() => fs.readdirSync(downloads).find(n => n.includes('精读') && n.endsWith('.md')), 'in-depth Markdown');
+    assert.ok(fs.readFileSync(path.join(downloads, deepFile), 'utf8').includes('全文精读'));
+    await panel.click('save');
+    await panel.status('record-status','已保存到 BioReader');
 
     const peer = await openArticle(context, 'PMC6232579');
     await panel.status('paper-title', 'Heaviside');
@@ -251,7 +262,9 @@ async function run(channel) {
     await desktopPage.locator('#view-preview').click();
     assert.equal(await desktopPage.locator('.paper-open').count(), 1);
     const cards = desktopPage.locator('#pmc-saved-readings > div > details');
-    await until(async () => (await cards.count()) === 2, 'two readings on one paper');
+    await until(async () => (await cards.count()) === 3, 'three readings on one paper');
+    assert.equal(await cards.locator(':scope > summary').filter({hasText:'全文速读'}).count(), 1);
+    assert.equal(await cards.locator(':scope > summary').filter({hasText:'全文精读'}).count(), 1);
     const selectionCard = cards.filter({hasText:question});
     await selectionCard.locator(':scope > summary').click();
     await selectionCard.locator(':scope > blockquote').waitFor({state:'visible'});
@@ -260,7 +273,7 @@ async function run(channel) {
     await selectionCard.locator('details summary').click();
     assert.ok((await selectionCard.locator('details blockquote').innerText()).includes(selected));
     assert.equal(await desktopPage.locator('#preview').innerText(), preserved);
-    console.log(channel, context.browser().version(), 'native sidebar: pairing, article, selection, citations, tab isolation, both Markdown files, duplicate saves, desktop reopen passed');
+    console.log(channel, context.browser().version(), 'native sidebar: pairing, quick and deep readings, selection, citations, tab isolation, all three Markdown files, duplicate saves and desktop reopen passed');
   } finally {
     if (context) await context.close();
     if (desktop && desktop.child.exitCode === null && desktop.child.signalCode === null) {

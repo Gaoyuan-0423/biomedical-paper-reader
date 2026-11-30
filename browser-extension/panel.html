@@ -46,14 +46,19 @@
   <div id="workspace" hidden>
     <header class="paper"><small id="paper-meta"></small><h1 id="paper-title"></h1></header>
     <section class="controls" aria-label="解读方式">
-      <div class="modes"><button type="button" id="whole-mode" aria-pressed="true">整篇解读</button><button type="button" id="selection-mode" aria-pressed="false">选段提问</button></div>
+      <div class="modes" role="group" aria-label="选择解读方式">
+        <button type="button" id="whole-mode" aria-pressed="true">速读</button>
+        <button type="button" id="deep-mode" aria-pressed="false">精读</button>
+        <button type="button" id="selection-mode" aria-pressed="false">选段提问</button>
+      </div>
+      <p id="reading-guide" class="reading-guide">概括研究问题、主要结论和局限，长文优先读摘要和关键段落。</p>
       <div id="selection-box" hidden>
         <div class="row selection-label"><label for="question">关于选段的问题</label><button class="text-button" id="read-selection" type="button">读取选区</button></div>
         <blockquote id="selected-text"></blockquote>
         <textarea id="question" rows="2" maxlength="2000" placeholder="例如：这个实验支持作者的哪项结论？"></textarea>
       </div>
       <p class="model-indicator" id="model-indicator"></p>
-      <button type="button" id="analyze" class="primary main-action">解读整篇论文</button>
+      <button type="button" id="analyze" class="primary main-action">开始速读</button>
       <p class="status" id="analysis-status" role="status"></p>
     </section>
     <section id="reading" hidden>

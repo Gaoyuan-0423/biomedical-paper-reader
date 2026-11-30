@@ -37,3 +37,14 @@ test('the portable safe Markdown renderer is identical to BioReader desktop', as
     assert.deepEqual(copy, desktop, name);
   }
 });
+
+test('article Markdown identifies the saved reading depth and preserves the legacy label', () => {
+  const article = {pmcid:'PMC123', title:'Original', paragraphs:[{id:'P1',text:'Supporting result.'}]};
+  for (const [reading_depth, label] of [['quick','全文速读'], ['deep','全文精读'], [undefined,'全文解读']]) {
+    const record = {mode:'article', reading_depth, markdown:'研究结果 [P1]。', created:Date.UTC(2026, 0, 15)};
+    const {text, filename} = markdownFile(record, article);
+    assert.ok(filename.startsWith('PMC123-' + label + '-'));
+    assert.ok(text.includes('## ' + label + '\n'));
+    assert.ok(text.includes('[P1]: <https://pmc.ncbi.nlm.nih.gov/articles/PMC123/'));
+  }
+});
