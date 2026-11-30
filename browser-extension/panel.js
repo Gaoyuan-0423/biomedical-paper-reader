@@ -1,4 +1,4 @@
-import {articleReadingLabel, callDesktop, connectionFrom, markdownFile, pmcidForUrl} from './reader.mjs';
+import {articleKeyForUrl, articleReadingLabel, callDesktop, connectionFrom, FRONTIERS_ORIGIN, markdownFile, sourceForArticle} from './reader.mjs';
 import {persistRecord, recordsFor, snapshotFor} from './history.mjs';
 import {PROVIDERS, clearModelCredentials, getModelCredentials, getModelSettings, hasModelPermission,
   requestDesktopPermission, saveModelSettings, setModelMode} from './model-providers.mjs';
@@ -18,9 +18,9 @@ let windowId;
 let connection = '';
 let modelSettings = null;
 
-function draft(pmcid) {
-  if (!drafts.has(pmcid)) drafts.set(pmcid, {mode: 'article', readingDepth: 'quick', question: '', selectedId: '', notice: ''});
-  return drafts.get(pmcid);
+function draft(articleKey) {
+  if (!drafts.has(articleKey)) drafts.set(articleKey, {mode: 'article', readingDepth: 'quick', question: '', selectedId: '', notice: ''});
+  return drafts.get(articleKey);
 }
 
 function providerForm() {
@@ -82,16 +82,17 @@ function pageMessage(message) {
   view = null;
   recordRevision++;
   el('workspace').hidden = true;
+  el('grant-frontiers').hidden = true;
   pageStatus.hidden = false;
   pageStatus.textContent = message;
 }
 
 function updateControls() {
   if (!view) return;
-  const state = draft(view.article.pmcid);
+  const state = draft(view.articleKey);
   const selection = state.mode === 'selection';
   const deep = state.readingDepth === 'deep';
-  const running = pending.has(view.article.pmcid);
+  const running = pending.has(view.articleKey);
   el('whole-mode').setAttribute('aria-pressed', String(!selection && !deep));
   el('deep-mode').setAttribute('aria-pressed', String(!selection && deep));
   el('selection-mode').setAttribute('aria-pressed', String(selection));
@@ -112,8 +113,8 @@ async function activeTab() {
 }
 
 async function readTab(tab) {
-  const pmcid = pmcidForUrl(tab?.url);
-  if (!pmcid || !Number.isInteger(tab.id)) throw Error('请在当前标签页打开 PMC 论文全文页。');
+  const articleKey = articleKeyForUrl(tab?.url);
+  if (!articleKey || !Number.isInteger(tab.id)) throw Error('请在当前标签页打开 PMC 或 Frontiers 的论文全文页。');
   const read = () => chrome.tabs.sendMessage(tab.id, {type: 'pmc:read'});
   let data;
   try {
@@ -122,14 +123,14 @@ async function readTab(tab) {
     await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ['pmc-content.js']});
     data = await read();
   }
-  if (!data?.ok || !data.article?.paragraphs?.length) throw Error(data?.error || '暂时无法读取文章正文，请等待 PMC 全文加载后重试。');
-  if (data.article.pmcid !== pmcid) throw Error('标签页已切换，请在当前论文中重试。');
-  return {tabId: tab.id, article: data.article, selection: data.selection || null};
+  if (!data?.ok || !data.article?.paragraphs?.length) throw Error(data?.error || '暂时无法读取文章正文，请等待全文加载后重试。');
+  if (sourceForArticle(data.article)?.key !== articleKey) throw Error('标签页已切换，请在当前论文中重试。');
+  return {tabId: tab.id, articleKey, article: data.article, selection: data.selection || null};
 }
 
-async function allRecords(pmcid) {
-  const fallback = [...memoryOnly.values()].map(value => value.record).filter(r => r.pmcid === pmcid);
-  const persisted = await recordsFor(pmcid).catch(() => []);
+async function allRecords(articleKey) {
+  const fallback = [...memoryOnly.values()].map(value => value.record).filter(r => r.articleKey === articleKey);
+  const persisted = await recordsFor(articleKey).catch(() => []);
   return [...fallback, ...persisted].sort((a, b) => b.created - a.created);
 }
 
@@ -145,7 +146,7 @@ function renderHistory() {
     el('record-status').textContent = '';
     return;
   }
-  const state = draft(view.article.pmcid);
+  const state = draft(view.articleKey);
   for (const record of items) {
     const date = new Date(record.created);
     const dateText = date.toLocaleString('zh-CN', {month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'});
@@ -163,7 +164,7 @@ function selectedRecord() {
 
 async function snapshot(record) {
   const article = memoryOnly.get(record.id)?.article || await snapshotFor(record.snapshot);
-  if (!article || article.pmcid !== record.pmcid) throw Error('这次解读的原文快照不可用。');
+  if (!article || sourceForArticle(article)?.key !== record.articleKey) throw Error('这次解读的原文快照不可用。');
   return article;
 }
 
@@ -196,7 +197,7 @@ function renderMarkdown(markdown, article) {
       ref.className = 'ref';
       ref.dataset.sourceId = match[1];
       ref.textContent = match[0];
-      ref.title = '在 PMC 原文中定位 ' + match[1];
+      ref.title = '在原文中定位 ' + match[1];
       frag.append(ref);
       start = match.index + match[0].length;
     }
@@ -228,18 +229,27 @@ async function refresh() {
   try {
     const tab = await activeTab();
     if (token !== revision) return;
-    if (!pmcidForUrl(tab?.url)) {
-      pageMessage('请先打开一篇 PMC 全文论文，然后在这里解读整篇或就选段提问。');
-      return;
+    const key = articleKeyForUrl(tab?.url);
+    if (!key || key.startsWith('frontiers:')) {
+      // Before a host grant, Edge and Chrome may omit the active tab's URL.
+      const permitted = await chrome.permissions.contains({origins: [FRONTIERS_ORIGIN]});
+      if (token !== revision) return;
+      if (!key || !permitted) {
+        pageMessage('请打开 PMC 或 Frontiers 的 HTML 全文页。' +
+          (!permitted && (!tab?.url || key) ? '首次在 Frontiers 阅读，请启用该网站。' : ''));
+        el('grant-frontiers').hidden = permitted || Boolean(tab?.url && !key);
+        return;
+      }
     }
-    if (tab.id !== view?.tabId || pmcidForUrl(tab.url) !== view.article.pmcid) pageMessage('正在读取 PMC 正文…');
+    if (tab.id !== view?.tabId || key !== view.articleKey) pageMessage('正在读取论文正文…');
     const next = await readTab(tab);
-    next.records = await allRecords(next.article.pmcid);
+    next.records = await allRecords(next.articleKey);
     if (token !== revision) return;
     view = next;
     pageStatus.hidden = true;
+    el('grant-frontiers').hidden = true;
     el('workspace').hidden = false;
-    el('paper-meta').textContent = next.article.pmcid + ' · ' + next.article.paragraphs.length + ' 个原文段落';
+    el('paper-meta').textContent = (next.article.pmcid || next.article.doi) + ' · ' + next.article.paragraphs.length + ' 个原文段落';
     el('paper-title').textContent = next.article.title;
     updateControls();
     renderHistory();
@@ -250,15 +260,15 @@ async function refresh() {
 
 async function currentSource(expected) {
   const tab = await activeTab();
-  if (tab?.id !== expected.tabId || pmcidForUrl(tab.url) !== expected.article.pmcid) {
-    throw Error('当前标签已切换，请回到对应 PMC 论文。');
+  if (tab?.id !== expected.tabId || articleKeyForUrl(tab.url) !== expected.articleKey) {
+    throw Error('当前标签已切换，请回到对应的论文页面。');
   }
   return readTab(tab);
 }
 
 function chooseMode(mode, readingDepth) {
   if (!view) return;
-  const state = draft(view.article.pmcid);
+  const state = draft(view.articleKey);
   state.mode = mode;
   if (mode === 'article') state.readingDepth = readingDepth;
   state.notice = '';
@@ -269,13 +279,13 @@ async function readSelection(expected = view) {
   if (!expected) return;
   try {
     const next = await currentSource(expected);
-    if (view?.tabId === next.tabId && view.article.pmcid === next.article.pmcid) {
+    if (view?.tabId === next.tabId && view.articleKey === next.articleKey) {
       view.selection = next.selection;
       updateControls();
     }
   } catch (error) {
     if (expected === view) {
-      draft(view.article.pmcid).notice = error.message;
+      draft(view.articleKey).notice = error.message;
       updateControls();
     }
   }
@@ -291,12 +301,12 @@ function requireConnection() {
 async function analyze() {
   const expected = view;
   if (!expected) return;
-  const pmcid = expected.article.pmcid;
-  if (pending.has(pmcid)) return;
-  const state = draft(pmcid);
+  const articleKey = expected.articleKey;
+  if (pending.has(articleKey)) return;
+  const state = draft(articleKey);
   const {mode, readingDepth, question} = state;
   state.notice = '';
-  pending.add(pmcid);
+  pending.add(articleKey);
   updateControls();
   try {
     const settings = modelSettings;
@@ -317,7 +327,7 @@ async function analyze() {
     if (selection) Object.assign(input, {selection, question: question.trim() || '请解释这段原文。'});
     const data = await runAnalysis(input, settings);
     if (typeof data.markdown !== 'string' || !data.markdown.trim()) throw Error('模型未返回解读正文，请重试。');
-    const record = {id: crypto.randomUUID(), pmcid, mode, question: input.question || '', selection, markdown: data.markdown, created: Date.now()};
+    const record = {id: crypto.randomUUID(), articleKey, mode, question: input.question || '', selection, markdown: data.markdown, created: Date.now()};
     const genericDesktopResult = mode === 'article' && settings.mode === 'desktop' && data.reading_depth !== readingDepth;
     if (mode === 'article' && !genericDesktopResult) record.reading_depth = readingDepth;
     try {
@@ -331,16 +341,16 @@ async function analyze() {
       state.notice = '桌面端返回了通用的全文解读。要指定速读或精读，请更新 BioReader 桌面版，或在设置中选择「插件独立解读」。';
     }
     state.selectedId = record.id;
-    if (view?.article.pmcid === pmcid) {
+    if (view?.articleKey === articleKey) {
       const activeView = view;
-      const records = await allRecords(pmcid);
+      const records = await allRecords(articleKey);
       if (view === activeView) { view.records = records; renderHistory(); }
     }
   } catch (error) {
     state.notice = error.message;
   } finally {
-    pending.delete(pmcid);
-    if (view?.article.pmcid === pmcid) updateControls();
+    pending.delete(articleKey);
+    if (view?.articleKey === articleKey) updateControls();
   }
 }
 
@@ -356,12 +366,12 @@ async function jump(id) {
   try {
     const article = await snapshot(record);
     const tab = await activeTab();
-    if (tab?.id !== expected.tabId || pmcidForUrl(tab.url) !== article.pmcid) {
-      throw Error('此引用属于 ' + article.pmcid + '，请切回该论文标签页。');
+    if (tab?.id !== expected.tabId || articleKeyForUrl(tab.url) !== record.articleKey) {
+      throw Error('此引用属于 ' + article.title + '，请切回该论文标签页。');
     }
     const p = article.paragraphs.find(p => p.id === id);
     if (!p) throw Error('这次解读没有该原文段落。');
-    const reply = await chrome.tabs.sendMessage(tab.id, {type: 'pmc:jump', pmcid: article.pmcid, id, text: p.text, section: p.section, anchor: p.anchor});
+    const reply = await chrome.tabs.sendMessage(tab.id, {type: 'pmc:jump', articleKey: record.articleKey, pmcid: article.pmcid, id, text: p.text, section: p.section, anchor: p.anchor});
     if (!reply?.ok) throw Error(reply?.error || '当前网页中找不到这段原文。');
     recordMessage(record.id, '已在原文中定位 ' + id + '。');
   } catch (error) { recordMessage(record.id, error.message); }
@@ -406,6 +416,14 @@ async function download() {
   } catch (error) { recordMessage(record.id, error.message); }
 }
 
+el('grant-frontiers').onclick = async () => {
+  try {
+    if (await chrome.permissions.request({origins: [FRONTIERS_ORIGIN]})) await refresh();
+    else pageStatus.textContent = '要阅读 Frontiers 官网正文，请允许插件访问 www.frontiersin.org。';
+  } catch {
+    pageStatus.textContent = '未能启用 Frontiers，请在浏览器的扩展权限中检查网站访问设置。';
+  }
+};
 el('model-provider').onchange = () => { providerForm(); el('model-message').textContent = ''; };
 el('model-mode').onchange = async () => {
   const mode = el('model-mode').value;
@@ -432,7 +450,7 @@ el('model-form').onsubmit = async event => {
     syncModelControls(true);
     el('model-message').textContent = '已保存插件模型设置。';
     showConnection(false);
-    if (view) { draft(view.article.pmcid).notice = '已保存插件模型设置。'; updateControls(); }
+    if (view) { draft(view.articleKey).notice = '已保存插件模型设置。'; updateControls(); }
   } catch (error) {
     el('model-message').textContent = error.message;
   } finally { el('model-save').disabled = false; }
@@ -458,7 +476,7 @@ el('pair-form').onsubmit = async event => {
     connection = value;
     el('pair-code').value = '';
     showConnection(false);
-    if (view) { draft(view.article.pmcid).notice = '已保存本机连接码。'; updateControls(); }
+    if (view) { draft(view.articleKey).notice = '已保存本机连接码。'; updateControls(); }
   } catch (error) { el('connection-message').textContent = error.message; }
 };
 el('disconnect').onclick = async () => {
@@ -471,10 +489,10 @@ el('disconnect').onclick = async () => {
 el('whole-mode').onclick = () => chooseMode('article', 'quick');
 el('deep-mode').onclick = () => chooseMode('article', 'deep');
 el('selection-mode').onclick = () => { chooseMode('selection'); readSelection(); };
-el('question').oninput = () => { if (view) draft(view.article.pmcid).question = el('question').value; };
+el('question').oninput = () => { if (view) draft(view.articleKey).question = el('question').value; };
 el('read-selection').onclick = () => readSelection();
 el('analyze').onclick = analyze;
-el('history').onchange = () => { draft(view.article.pmcid).selectedId = el('history').value; renderRecord(); };
+el('history').onchange = () => { draft(view.articleKey).selectedId = el('history').value; renderRecord(); };
 el('answer').onclick = event => { const ref = event.target.closest('.ref'); if (ref) jump(ref.dataset.sourceId); };
 el('save').onclick = save;
 el('download').onclick = download;
@@ -499,12 +517,14 @@ async function start() {
     }
   });
   chrome.tabs.onActivated.addListener(info => { if (info.windowId === windowId) refresh(); });
+  chrome.permissions.onAdded.addListener(change => { if (change.origins?.includes(FRONTIERS_ORIGIN)) refresh(); });
+  chrome.permissions.onRemoved.addListener(change => { if (change.origins?.includes(FRONTIERS_ORIGIN)) refresh(); });
   chrome.tabs.onUpdated.addListener((id, change, tab) => {
     if (tab.windowId === windowId && tab.active && (change.url || change.status === 'complete')) refresh();
   });
   chrome.runtime.onMessage.addListener((message, sender) => {
     if (message?.type === 'pmc:selectionChanged' && sender.tab?.id === view?.tabId && view &&
-        draft(view.article.pmcid).mode === 'selection') readSelection();
+        draft(view.articleKey).mode === 'selection') readSelection();
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
   if (settings.mode === 'desktop' ? !connection : !settings.hasKey) showConnection(true);

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BioReader · PMC 文献解读</title>
+<title>BioReader · 网页文献解读</title>
 <link rel="stylesheet" href="panel.css">
 <script defer src="vendor/marked.min.js"></script>
 <script defer src="vendor/safe-markdown.js"></script>
@@ -28,7 +28,7 @@
       </div>
     </fieldset>
     <fieldset>
-      <legend>PMC 原文</legend>
+      <legend>论文原文</legend>
       <div class="font-fields">
         <label>字号<select id="article-font-size"></select></label>
         <label>字体<select id="article-font-family"></select></label>
@@ -65,6 +65,7 @@
     </details>
   </section>
   <div id="page-status" class="page-status" role="status">正在读取当前标签页…</div>
+  <button type="button" id="grant-frontiers" hidden>启用 Frontiers 官网阅读</button>
   <div id="workspace" hidden>
     <header class="paper"><small id="paper-meta"></small><h1 id="paper-title"></h1></header>
     <section class="controls" aria-label="解读方式">

@@ -1,11 +1,35 @@
-export function pmcidForUrl(value) {
+export const FRONTIERS_ORIGIN = 'https://www.frontiersin.org/*';
+
+export function sourceForUrl(value) {
   try {
     const url = new URL(value);
-    if (url.origin !== 'https://pmc.ncbi.nlm.nih.gov') return '';
-    return /^\/articles\/(PMC[1-9]\d*)\/?$/.exec(url.pathname)?.[1] || '';
-  } catch {
-    return '';
-  }
+    if (url.username || url.password) return null;
+    if (url.origin === 'https://pmc.ncbi.nlm.nih.gov') {
+      const pmcid = /^\/articles\/(PMC[1-9]\d{0,11})\/?$/.exec(url.pathname)?.[1];
+      if (pmcid) return {key: pmcid, pmcid, site: 'PMC', url: url.origin + '/articles/' + pmcid + '/'};
+    }
+    if (url.origin === 'https://www.frontiersin.org') {
+      const match = /^\/journals\/([a-z0-9-]+)\/articles\/(10\.3389\/[a-z0-9-]+\.\d{4}\.\d{1,12})\/full\/?$/.exec(url.pathname);
+      if (match) return {key: 'frontiers:' + match[2], doi: match[2], site: 'Frontiers',
+        url: url.origin + '/journals/' + match[1] + '/articles/' + match[2] + '/full'};
+    }
+  } catch { /* Missing or unsupported tab URL. */ }
+  return null;
+}
+
+export function articleKeyForUrl(value) {
+  return sourceForUrl(value)?.key || '';
+}
+
+export function pmcidForUrl(value) {
+  return sourceForUrl(value)?.pmcid || '';
+}
+
+export function sourceForArticle(article) {
+  const source = sourceForUrl(article?.url);
+  if (!source) return null;
+  if (source.pmcid) return article.pmcid === source.pmcid ? source : null;
+  return typeof article.doi === 'string' && article.doi.toLowerCase() === source.doi ? source : null;
 }
 
 export function connectionFrom(value) {
@@ -37,6 +61,10 @@ export async function callDesktop(code, operation, input) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     if ([401, 403].includes(response.status)) throw Error('连接码已失效或连接被拒绝，请从 BioReader 设置中重新复制。');
+    if (response.status === 422 && sourceForUrl(input?.article?.url)?.site === 'Frontiers' &&
+        Array.isArray(data.detail) && data.detail.some(e => e.loc?.at(-1) === 'pmcid' && e.type === 'missing')) {
+      throw Error('当前连接的桌面版要求 PMCID。请更新到支持 Frontiers 的 BioReader 桌面版。你也可以使用插件模型解读并下载 Markdown。');
+    }
     throw Error(errorDetail(data, response.status));
   }
   return data;
@@ -59,8 +87,11 @@ export function articleReadingLabel(depth) {
 }
 
 export function markdownFile(record, article) {
-  const url = 'https://pmc.ncbi.nlm.nih.gov/articles/' + article.pmcid + '/';
-  const lines = ['# ' + article.title, '', 'PMC 原文：' + url];
+  // Older PMC exports can contain only an identifier.
+  const source = article.url ? sourceForArticle(article) : sourceForUrl('https://pmc.ncbi.nlm.nih.gov/articles/' + article.pmcid + '/');
+  if (!source) throw Error('解读快照中的原文地址与文献标识不符。');
+  const {url, site} = source;
+  const lines = ['# ' + article.title, '', site + ' 原文：' + url];
   if (article.doi) lines.push('DOI：' + article.doi);
   if (article.pmid) lines.push('PMID：' + article.pmid);
   lines.push('解读时间：' + new Date(record.created).toISOString());
@@ -82,9 +113,10 @@ export function markdownFile(record, article) {
     const fragment = prefix.length < text.length ? prefix.replace(/\s+\S*$/, '') : prefix;
     const href = url + '#' + anchor + ':~:text=' + encodeURIComponent(fragment);
     lines.push('', '[' + p.id + ']: <' + href + '>', '', '### ' + p.id + (p.section ? ' · ' + p.section : ''),
-      '', '[PMC 原文](<' + href + '>)', '', quoteText(p.text));
+      '', '[' + site + ' 原文](<' + href + '>)', '', quoteText(p.text));
   }
-  const filename = article.pmcid + '-' + (record.mode === 'article' ? articleLabel : '选段提问') + '-' +
+  const identifier = source.pmcid || source.doi.replace('/', '_');
+  const filename = identifier + '-' + (record.mode === 'article' ? articleLabel : '选段提问') + '-' +
     new Date(record.created).toISOString().replace(/\.\d{3}Z$/, 'Z').replace(/:/g, '-') + '.md';
   return {text: lines.join('\n') + '\n', filename};
 }

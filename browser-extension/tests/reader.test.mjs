@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {connectionFrom, pmcidForUrl, markdownFile} from '../reader.mjs';
+import {articleKeyForUrl, connectionFrom, pmcidForUrl, markdownFile, sourceForArticle} from '../reader.mjs';
 
 test('restrict article and desktop locations', () => {
   assert.equal(pmcidForUrl('https://pmc.ncbi.nlm.nih.gov/articles/PMC123/#results'), 'PMC123');
@@ -13,6 +13,22 @@ test('restrict article and desktop locations', () => {
   assert.deepEqual(connectionFrom('BR1:65000:' + token), {origin:'http://127.0.0.1:65000',token});
   for (const port of ['0', '-1', '65536', 'example.com']) assert.throws(() => connectionFrom('BR1:' + port + ':' + token));
   assert.throws(() => connectionFrom('BR1:665:' + token + '/leak'));
+});
+
+test('Frontiers full text is identified by its source and DOI; exports link back to that edition', () => {
+  const doi = '10.3389/fimmu.2026.1981010';
+  const url = 'https://www.frontiersin.org/journals/immunology/articles/' + doi + '/full';
+  const article = {url: url + '/?tracking=1#old', doi, title:'Review', paragraphs:[{id:'P4',text:'Observed evidence.',anchor:'s2'}]};
+  assert.equal(articleKeyForUrl(article.url), 'frontiers:' + doi);
+  assert.equal(sourceForArticle({...article, doi:'10.3389/fimmu.2026.1981011'}), null);
+  for (const other of [url.replace('/full','/abstract'), url.replace('10.3389','10.1234'),
+    url.replace('www.', 'user@www.'), url.replace('.org/', '.org:8080/'), url.replace('www.frontiersin.org','example.org')]) {
+    assert.equal(articleKeyForUrl(other), '');
+  }
+  const result = markdownFile({mode:'article', reading_depth:'quick', markdown:'Finding [P4].', created:0}, article);
+  assert.ok(result.text.includes('[P4]: <' + url + '#s2:~:text=Observed%20evidence.>'));
+  assert.match(result.filename, /^10\.3389_fimmu\.2026\.1981010-全文速读/);
+  assert.ok(!result.text.includes('tracking='));
 });
 
 test('Markdown keeps the selected passage and only the cited paper paragraphs', () => {

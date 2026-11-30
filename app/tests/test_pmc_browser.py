@@ -69,6 +69,62 @@ class PmcReadingTests(unittest.TestCase):
         self.assertEqual(note['question'], '样本量？')
         self.assertEqual(note['markdown'], request['markdown'])
 
+    def test_frontiers_read_and_save_to_same_doi_as_pmc(self):
+        doi = '10.3389/fimmu.2026.1981010'
+        url = 'https://www.frontiersin.org/journals/immunology/articles/' + doi + '/full'
+        frontiers = {**self.article, 'doi': doi, 'url': url}
+        del frontiers['pmcid'], frontiers['pmid']
+        local = self.enterContext(TestClient(main.app, base_url='http://127.0.0.1:8765'))
+        code = local.post('/api/pmc-browser/pair', headers={'X-BioReader-Client': 'settings'}).json()['code']
+        self.addCleanup(local.delete, '/api/pmc-browser/pair', headers={'X-BioReader-Client': 'settings'})
+        headers = {'Authorization': 'Bearer ' + code.rsplit(':', 1)[1], 'Origin': 'chrome-extension://' + 'b'*32}
+        body = {'article': frontiers, 'mode': 'article', 'reading_depth': 'quick'}
+        with (patch.object(main, 'load_settings', return_value=self.settings),
+              patch.object(pmc.llm, 'chat_once', AsyncMock(return_value='Source observation [P2].'))):
+            result = local.post('/api/pmc-browser/analyze', headers=headers, json=body)
+        self.assertEqual(result.status_code, 200, result.text)
+        body.update(result.json())
+        saved = local.post('/api/pmc-browser/save', headers=headers, json=body)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        pid = saved.json()['paperId']
+        paper = local.get('/api/papers/' + pid).json()
+        self.assertEqual(paper['doi'], doi)
+        self.assertFalse(paper.get('pmcid'))
+        self.assertEqual(paper['article_url'], url)
+        frontiers_note = paper['pmc_browser_notes'][0]
+        self.assertEqual(frontiers_note['doi'], doi)
+        self.assertNotIn('pmcid', frontiers_note)
+        self.assertEqual(frontiers_note['url'], url)
+        self.assertEqual(frontiers_note['sources'], [frontiers['paragraphs'][1]])
+        body['article'] = {**frontiers, 'url': url + '/'}
+        self.assertEqual(local.post('/api/pmc-browser/save', headers=headers, json=body).json(),
+                         {'paperId': pid, 'duplicate': True})
+        body['article'] = {**self.article, 'doi': doi, 'url': self.article['url'].rstrip('/')}
+        self.assertEqual(local.post('/api/pmc-browser/save', headers=headers, json=body).json(),
+                         {'paperId': pid, 'duplicate': False})
+        reopened = local.get('/api/papers/' + pid).json()
+        self.assertEqual(reopened['pmcid'], self.article['pmcid'])
+        self.assertEqual([n['url'] for n in reopened['pmc_browser_notes']], [url, self.article['url']])
+        self.assertNotIn('doi', reopened['pmc_browser_notes'][1])  # Retain legacy PMC note hashes.
+        self.assertEqual(len(main.list_meta()), 1)
+
+    def test_frontiers_identity_requires_matching_fulltext_url_and_doi(self):
+        doi = '10.3389/fimmu.2026.1981010'
+        url = 'https://www.frontiersin.org/journals/immunology/articles/' + doi + '/full'
+        article = {**self.article, 'doi': doi, 'url': url, 'pmcid': ''}
+        for changes in ({'doi': ''}, {'doi': doi + '0'}, {'url': url.replace('/full', '/abstract')},
+                        {'url': url.replace('www.', 'other.')}, {'url': url.replace('.org/', '.org:8765/')},
+                        {'url': url.replace('https://', 'https://user@')}, {'url': url + '#other'},
+                        {'url': url.replace(doi, '10.1234/other')}):
+            with self.subTest(changes=changes), self.assertRaises(ValidationError):
+                self.reading(article={**article, **changes})
+        # A record imported from its publisher link can predate DOI metadata.
+        existing = main.create_identifier_paper({'title': 'Imported article', 'url': url,
+                                                 '_link': {'article_url': url}})
+        saved = self.save(article=article)
+        self.assertEqual(saved['paperId'], existing['id'])
+        self.assertEqual(main.get_paper(existing['id'])['doi'], doi)
+
     def test_article_depth_survives_analyze_save_and_reopen_with_legacy_support(self):
         model = AsyncMock(return_value='证据 【p 1–P2】。')
         with patch.object(pmc.llm, 'chat_once', model):
