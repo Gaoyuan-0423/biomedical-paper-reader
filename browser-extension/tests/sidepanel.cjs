@@ -13,7 +13,8 @@ const token = 'a'.repeat(64);
 const base = id => 'https://pmc.ncbi.nlm.nih.gov/articles/' + id + '/';
 function fixture(id) {
   return '<!doctype html><meta name="citation_title" content="Paper ' + id + '">' +
-    '<link rel="canonical" href="' + base(id) + '"><article><h1>Paper ' + id + '</h1>' +
+    '<link rel="canonical" href="' + base(id) + '"><style>body{font:17px/1.5 Arial,sans-serif}</style>' +
+    '<nav>PMC navigation</nav><article><h1>Paper ' + id + '</h1>' +
     '<section class="body main-article-body"><section class="abstract" id="abs"><h2>Abstract</h2><p>One short overview about ' + id +
     '.</p></section><section id="results"><h2>Results</h2><p id="observed">Original finding from ' + id + '.</p></section></section></article>';
 }
@@ -58,6 +59,13 @@ async function nativeTest(channel) {
   const ctx = await chromium.launchPersistentContext(profile, {channel, headless:true, acceptDownloads:true,
     ignoreDefaultArgs:['--disable-extensions'], args:['--enable-unsafe-extension-debugging']});
   try {
+    // An article already open at installation or extension reload must update without refreshing the page.
+    await ctx.route('https://pmc.ncbi.nlm.nih.gov/articles/**', route => {
+      const match = route.request().url().match(/PMC\d+/);
+      return route.fulfill({contentType:'text/html',body:fixture(match[0])});
+    });
+    const paper = await ctx.newPage();
+    await paper.goto(base('PMC1234567'));
     const cdp = await ctx.browser().newBrowserCDPSession();
     const {id} = await cdp.send('Extensions.loadUnpacked', {path:extension});
     await preapproveOptionalHost(ctx, channel, id, 'http://127.0.0.1/*');
@@ -78,6 +86,7 @@ async function nativeTest(channel) {
       if (action === 'reload') { panel.location.reload(); return; }
       const element = panel?.document.querySelector(selector);
       if (action === 'text') return element?.textContent;
+      if (action === 'style') return panel.getComputedStyle(element)[value];
       if (action === 'visible') return !!element?.getClientRects().length;
       if (action === 'count') return panel?.document.querySelectorAll(selector).length;
       if (action === 'click') { element.click(); return; }
@@ -94,12 +103,10 @@ async function nativeTest(channel) {
     };
     const contains = (selector,text) => wait(async () => (await run('text',selector))?.includes(text),selector + ' contains ' + text);
     const click = selector => run('click',selector);
-    const paper = await ctx.newPage();
-    await ctx.route('https://pmc.ncbi.nlm.nih.gov/articles/**', route => {
-      const match = route.request().url().match(/PMC\d+/);
-      return route.fulfill({contentType:'text/html',body:fixture(match[0])});
+    const paperStyle = (page, selector) => page.locator(selector).evaluate(node => {
+      const {fontSize, fontFamily} = getComputedStyle(node);
+      return {fontSize, fontFamily};
     });
-    await paper.goto(base('PMC1234567'));
     await paper.bringToFront();
     await contains('#paper-title','PMC1234567');
     await run('select','#model-mode','desktop');
@@ -115,6 +122,31 @@ async function nativeTest(channel) {
     await contains('#history option','全文解读');
     assert.equal(await run('count','#answer img'),0);
     assert.equal(await run('text','#answer h2'),'Findings');
+    const originalParagraph = await paperStyle(paper, '#observed');
+    const originalNavigation = await paperStyle(paper, 'nav');
+    const originalPanelSize = await run('style','#answer p','fontSize');
+    const originalPanelFamily = await run('style','#answer p','fontFamily');
+    assert.equal(originalParagraph.fontSize, '17px');
+    await click('#font-toggle');
+    await wait(() => run('visible','#font-settings'), 'font settings open');
+    await run('select','#panel-font-size','20');
+    await run('select','#panel-font-family','serif');
+    await wait(async () => await run('style','#answer p','fontSize') === '20px' &&
+      /(?:^|,\s*)serif$/i.test(await run('style','#answer p','fontFamily')), 'sidebar answer in 20px serif');
+    assert.ok(parseFloat(await run('style','#answer h2','fontSize')) > 20, 'Heading hierarchy preserved');
+    assert.deepEqual(await paperStyle(paper, '#observed'), originalParagraph);
+    await run('select','#article-font-family','mono');
+    const waitForArticleFont = async (page, expectedSize) => wait(async () => {
+      const style = await paperStyle(page, '#observed');
+      return style.fontSize === expectedSize && /(?:^|,\s*)monospace$/i.test(style.fontFamily);
+    }, 'article displayed in ' + expectedSize + ' monospace');
+    await waitForArticleFont(paper, originalParagraph.fontSize);
+    await run('select','#article-font-size','22');
+    await waitForArticleFont(paper, '22px');
+    assert.ok(parseFloat((await paperStyle(paper, '#results h2')).fontSize) > 22, 'Original section heading hierarchy preserved');
+    assert.deepEqual(await paperStyle(paper, 'nav'), originalNavigation);
+    assert.equal(await run('style','#answer p','fontSize'), '20px');
+    await click('#font-toggle');
     await click('#answer .ref');
     await contains('#record-status','定位 P2');
     assert.equal(await paper.locator('#observed').evaluate(node => node.getAnimations()[0]?.id), 'bioreader-pmc-citation');
@@ -150,6 +182,16 @@ async function nativeTest(channel) {
     assert.match(filename, /^PMC1234567-选段提问-.*\.md$/);
     const md = await fs.readFile(path.join(downloaded,filename),'utf8');
     assert.ok(md.includes('Which finding?') && md.includes('### P2') && md.includes('#observed'));
+    // A new paper opened with the native sidebar closed must still pick up the saved article font.
+    await opener.evaluate(id => chrome.sidePanel.close({windowId:id}), win);
+    const secondPaper = await ctx.newPage();
+    await secondPaper.goto(base('PMC7654321'));
+    await waitForArticleFont(secondPaper, '22px');
+    await opener.evaluate(id => chrome.sidePanel.open({windowId:id}), win);
+    await paper.bringToFront();
+    await contains('#answer .ref','P2');
+    assert.equal(await run('style','#answer p','fontSize'), '20px');
+    assert.match(await run('style','#answer p','fontFamily'), /(?:^|,\s*)serif$/i);
     await paper.goto(base('PMC7654321'));
     await contains('#paper-title','PMC7654321');
     assert.equal(await run('visible','#reading'), false);
@@ -162,10 +204,20 @@ async function nativeTest(channel) {
     await contains('#answer .ref','P2');
     assert.equal(await run('count','#history option'),2);
     assert.equal(await run('visible','#connection'),false);
+    await click('#font-toggle');
+    await click('#font-reset');
+    await wait(async () => await run('style','#answer p','fontSize') === originalPanelSize &&
+      await run('style','#answer p','fontFamily') === originalPanelFamily, 'default sidebar font restored');
+    for (const tab of [paper, secondPaper]) {
+      await wait(async () => {
+        const style = await paperStyle(tab, '#observed');
+        return style.fontFamily === originalParagraph.fontFamily && style.fontSize === originalParagraph.fontSize;
+      }, 'original article typography restored on every open tab');
+    }
     assert.equal(backend.received.length,4);
     assert.equal(backend.received[1].selection.text,'Original finding from PMC1234567.');
     assert.equal(backend.received[2].article.pmcid,'PMC1234567');
-    console.log(channel + ' ' + ctx.browser().version() + ' native sidebar, whole paper, selection, jump, save, duplicate, offline Markdown, switching and persistence passed');
+    console.log(channel + ' ' + ctx.browser().version() + ' native sidebar, independent article/answer fonts, reset, closed-panel persistence, citations, selection, save and offline Markdown passed');
   } finally {
     await ctx.close();
     await backend.close();
