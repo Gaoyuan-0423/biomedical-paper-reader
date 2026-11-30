@@ -1,16 +1,22 @@
-import {pmcidForUrl} from './reader.mjs';
+import {articleKeyForUrl} from './reader.mjs';
 import {fontFamilyCss, getTypography, watchTypography} from './typography.mjs';
 
-const articlePattern = 'https://pmc.ncbi.nlm.nih.gov/articles/PMC*';
+const articlePatterns = ['https://pmc.ncbi.nlm.nih.gov/articles/PMC*', 'https://www.frontiersin.org/journals/*/articles/*/full*'];
 const pendingSheets = new Map();
 let articleRevision = 0;
 
 // Runs in the article's isolated world. Only the two display values cross the
 // boundary. No extension storage or paper text is exposed to this function.
-function styleArticle(size, family) {
-  if (!/^\/articles\/PMC[1-9]\d*\/?$/.test(location.pathname)) return false;
-  const article = document.querySelector('main article, article');
-  const body = article?.querySelector('.main-article-body, .article-body, .body') || article;
+function styleArticle(size, family, expectedUrl) {
+  const expected = new URL(expectedUrl);
+  if (location.origin !== expected.origin || location.pathname !== expected.pathname) return false;
+  let body;
+  if (location.origin === 'https://www.frontiersin.org') {
+    body = document.querySelector('main .ArticleContent');
+  } else {
+    const article = document.querySelector('main article, article');
+    body = article?.querySelector('.main-article-body, .article-body, .body') || article;
+  }
   if (!body) return false;
   body.toggleAttribute('data-bioreader-pmc-size', Boolean(size));
   body.toggleAttribute('data-bioreader-pmc-family', Boolean(family));
@@ -22,13 +28,13 @@ function styleArticle(size, family) {
 }
 
 async function applyToTab(tab, settings) {
-  if (!tab?.id || !pmcidForUrl(tab.url) || tab.discarded) return;
+  if (!tab?.id || !articleKeyForUrl(tab.url) || tab.discarded) return;
   try {
     const revision = articleRevision;
     const {article} = settings || await getTypography();
     if (revision !== articleRevision) return;
     const [frame] = await chrome.scripting.executeScript({
-      target: {tabId: tab.id}, func: styleArticle, args: [article.size, fontFamilyCss(article.family)]
+      target: {tabId: tab.id}, func: styleArticle, args: [article.size, fontFamilyCss(article.family), tab.url]
     });
     if (!frame?.result) return;
     // The DOM marker also survives a worker restart. Target the same document
@@ -40,13 +46,13 @@ async function applyToTab(tab, settings) {
     }
     await pendingSheets.get(frame.documentId);
   } catch {
-    // A tab may have been closed, discarded or navigated outside PMC.
+    // A tab may have been closed, discarded or navigated to another website.
   }
 }
 
 async function applyToOpenArticles(settings) {
   const revision = articleRevision;
-  const tabs = await chrome.tabs.query({url: articlePattern});
+  const tabs = await chrome.tabs.query({url: articlePatterns});
   if (revision === articleRevision) await Promise.all(tabs.map(tab => applyToTab(tab, settings)));
 }
 
@@ -65,3 +71,8 @@ watchTypography(settings => {
   articleRevision++;
   return applyToOpenArticles(settings);
 }, 'article');
+
+// A reader can grant Frontiers access after the article has already loaded.
+chrome.permissions.onAdded.addListener(permissions => {
+  if (permissions.origins?.includes('https://www.frontiersin.org/*')) void applyToOpenArticles();
+});

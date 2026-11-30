@@ -10,9 +10,25 @@
     return node;
   }
 
-  function sourceLink(pmcid, anchor) {
-    const link = el('a', ui.t('在 PMC 打开原文'));
-    link.href = 'https://pmc.ncbi.nlm.nih.gov/articles/' + pmcid + '/' + (anchor ? '#' + encodeURIComponent(anchor) : '');
+  function readingSource(record) {
+    const frontiers = /^https:\/\/www\.frontiersin\.org\/journals\/[a-z0-9-]+\/articles\/(10\.3389\/[a-z0-9-]+\.\d{4}\.\d{1,12})\/full\/?$/.exec(record.url);
+    if (frontiers && frontiers[1] === record.doi) return {site: 'Frontiers', url: record.url};
+    if (/^PMC[1-9]\d*$/.test(record.pmcid)) {
+      return {site: 'PMC', url: 'https://pmc.ncbi.nlm.nih.gov/articles/' + record.pmcid + '/'};
+    }
+    return null;
+  }
+
+  function sourceLink(page, paragraph) {
+    const link = el('a', ui.t(page.site === 'PMC' ? '在 PMC 打开原文' : '在 Frontiers 打开原文'));
+    let fragment = encodeURIComponent(paragraph?.anchor || '');
+    if (paragraph && page.site === 'Frontiers') {
+      // The publisher's nearest stable anchor is sometimes a section heading.
+      const text = paragraph.text.trim().replace(/\s+/g, ' ');
+      const prefix = Array.from(text.slice(0, 322)).slice(0, 160).join('');
+      fragment += ':~:text=' + encodeURIComponent(prefix.length < text.length ? prefix.replace(/\s+\S*$/, '') : prefix);
+    }
+    link.href = page.url + (fragment ? '#' + fragment : '');
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     return link;
@@ -34,9 +50,10 @@
     if (box.hidden) return;
     for (const record of [...records].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))) {
       const item = el('details');
+      const page = readingSource(record);
       const depths = {quick: '全文速读', deep: '全文精读'};
       const kind = ui.t(record.mode === 'article' ? depths[record.reading_depth] || '整篇解读' : '选段解读');
-      item.append(el('summary', [record.question || kind, record.created_at?.slice(0, 10)].filter(Boolean).join(' · ')));
+      item.append(el('summary', [record.question || kind, page?.site, record.created_at?.slice(0, 10)].filter(Boolean).join(' · ')));
       item.addEventListener('toggle', () => {
         if (!item.open || item.children.length > 1) return;
         if (record.selection) item.append(el('blockquote', record.selection));
@@ -44,14 +61,14 @@
         body.className = 'markdown-body';
         body.innerHTML = global.BioMarkdown.parseObservation(record.markdown);
         item.append(body);
-        if (!/^PMC[1-9][0-9]*$/.test(record.pmcid)) return;
-        item.append(sourceLink(record.pmcid));
+        if (page) item.append(sourceLink(page));
         if (!record.sources?.length) return;
         const cites = el('details');
         cites.append(el('summary', ui.t('查看引用原文')));
         for (const source of record.sources) {
           const quote = el('blockquote', '[' + source.id + '] ' + (source.section || ''));
-          quote.append(el('p', source.text), sourceLink(record.pmcid, source.anchor));
+          quote.append(el('p', source.text));
+          if (page) quote.append(sourceLink(page, source));
           cites.append(quote);
         }
         item.append(cites);

@@ -13,19 +13,28 @@
     '.img-box', '.text-right.font-secondary', '.license', '.article-actions'
   ].join(',');
   const headingSelector = ':scope > :is(h1,h2,h3,h4,h5,h6)';
+  const frontiers = location.origin === 'https://www.frontiersin.org';
+  const headings = 'h1,h2,h3,h4,h5,h6';
+  const frontiersExtras = '.ArticleFigure__header,.ArticleTable__header,.References,.Summary';
   const nonBodyHeading = /^(?:references|bibliography|literature cited|acknowledg(?:e)?ments?|associated data|contributor information)\s*[.:]?$/i;
   const normalize = text => (text || '').replace(/\s+/g, ' ').trim();
   let rememberedRange = null;
   let selectionTimer;
   let highlight = null;
 
-  function pmcidFrom(url) {
+  function articleKeyForUrl(value) {
     try {
-      const parsed = new URL(url);
-      return parsed.origin === 'https://pmc.ncbi.nlm.nih.gov'
-        ? /^\/articles\/(PMC[1-9]\d*)\/?$/i.exec(parsed.pathname)?.[1].toUpperCase()
-        : null;
-    } catch { return null; }
+      const url = new URL(value);
+      if (url.username || url.password) return '';
+      if (url.origin === 'https://pmc.ncbi.nlm.nih.gov') {
+        return /^\/articles\/(PMC[1-9]\d{0,11})\/?$/.exec(url.pathname)?.[1] || '';
+      }
+      if (url.origin === 'https://www.frontiersin.org') {
+        const doi = /^\/journals\/[a-z0-9-]+\/articles\/(10\.3389\/[a-z0-9-]+\.\d{4}\.\d{1,12})\/full\/?$/.exec(url.pathname)?.[1];
+        if (doi) return 'frontiers:' + doi.toLowerCase();
+      }
+    } catch { /* Only recognized full-text URLs identify a source. */ }
+    return '';
   }
 
   function meta(name) {
@@ -33,6 +42,7 @@
   }
 
   function mainBody() {
+    if (frontiers) return document.querySelector('main .ArticleContent');
     const article = document.querySelector('main article, article');
     return article?.querySelector('.main-article-body, .article-body, .body') || article;
   }
@@ -69,22 +79,47 @@
   }
 
   function collect() {
-    const pmcid = pmcidFrom(location.href);
+    const key = articleKeyForUrl(location.href);
     const canonical = document.querySelector('link[rel="canonical"]')?.href;
-    if (!pmcid || (canonical && pmcidFrom(canonical) !== pmcid)) {
-      throw new Error('请打开 PMC 全文页，并确认当前论文与地址一致。');
+    if (!key || (canonical && articleKeyForUrl(canonical) !== key)) {
+      throw new Error('全文页的文章标识与当前地址不符。');
+    }
+    const doi = meta('citation_doi').trim();
+    if (frontiers && doi && 'frontiers:' + doi.toLowerCase() !== key) {
+      throw new Error('官网题录 DOI 与全文地址不符，请重新打开论文。');
     }
     const body = mainBody();
-    const title = meta('citation_title') || normalize(document.querySelector('article h1')?.textContent);
-    if (!title || !body) throw new Error('尚未找到 PMC 论文正文，请在全文加载后重试。');
+    const title = meta('citation_title') || normalize(document.querySelector(frontiers ? 'main h1' : 'article h1')?.textContent);
+    if (!title || !body) throw new Error('尚未找到论文正文，请在全文加载后重试。');
 
     const entries = [];
     const range = document.createRange();
     let hasBodyParagraph = false;
-    for (const node of body.querySelectorAll(sourceBlocks)) {
+    const outline = [];
+    // Frontiers lays h2/h3/h4 and their paragraphs next to one another. PMC
+    // instead nests sections and their headings around the corresponding text.
+    const selector = frontiers ? headings + ',' + sourceBlocks : sourceBlocks;
+    for (const node of body.querySelectorAll(selector)) {
+      if (frontiers && node.closest(frontiersExtras)) continue;
+      if (frontiers && node.matches(headings)) {
+        if (node.closest(excluded + ',.ArticleFigure,.ArticleTable')) continue;
+        const title = normalize(node.textContent);
+        const level = Number(node.tagName.slice(1));
+        if (level <= 2 && /^(?:statements|references|bibliography|literature cited)\s*[.:]?$/i.test(title)) break;
+        outline.length = level - 1;
+        outline.push(title);
+        continue;
+      }
       if (!ownBlock(node)) continue;
-      const section = inBodySections(node, body);
-      if (!section) continue;
+      let section;
+      if (frontiers) {
+        const visual = node.closest('.ArticleFigure,.ArticleTable');
+        const label = normalize(visual?.querySelector('.ArticleFigure__title,.ArticleTable__title')?.textContent);
+        section = [...outline, label].filter(Boolean).join(' › ') || '正文';
+      } else {
+        section = inBodySections(node, body);
+        if (!section) continue;
+      }
       range.selectNodeContents(node);
       const text = readableText(range);
       if (!text) continue;
@@ -94,13 +129,18 @@
       if (anchor && body.contains(document.getElementById(anchor))) source.anchor = anchor;
       entries.push({node, source});
     }
-    if (!hasBodyParagraph) throw new Error('此页没有可读取的 PMC 全文段落，可能只有摘要或扫描件。');
-    const article = {
-      pmcid, title, url: `https://pmc.ncbi.nlm.nih.gov/articles/${pmcid}/`,
-      paragraphs: entries.map(entry => entry.source)
-    };
-    const doi = meta('citation_doi'), pmid = meta('citation_pmid');
-    if (doi) article.doi = doi;
+    if (!hasBodyParagraph) throw new Error('此页没有可读取的全文段落，可能只有摘要或扫描件。');
+    const article = {title, paragraphs: entries.map(entry => entry.source)};
+    if (frontiers) {
+      const url = new URL(canonical || location.href);
+      article.url = url.origin + url.pathname.replace(/\/$/, '');
+      article.doi = key.slice('frontiers:'.length);
+    } else {
+      article.pmcid = key;
+      article.url = 'https://pmc.ncbi.nlm.nih.gov/articles/' + key + '/';
+      if (doi) article.doi = doi;
+    }
+    const pmid = meta('citation_pmid');
     if (pmid) article.pmid = pmid;
     return {article, entries, body};
   }
@@ -135,7 +175,7 @@
   }
 
   function jump(message, entries, article) {
-    if (article.pmcid !== message.pmcid) throw new Error('此条引文属于另一篇 PMC 论文。');
+    if (articleKeyForUrl(article.url) !== (message.articleKey || message.pmcid)) throw new Error('此条引文属于另一篇论文或另一来源的全文页。');
     if (!/^P[1-9]\d*$/.test(message.id) || !message.text) throw new Error('这条引文缺少原文快照。');
     const matches = entries.filter(({source}) => source.text === message.text &&
       (!message.section || source.section === message.section) && (!message.anchor || source.anchor === message.anchor));
@@ -183,7 +223,7 @@
         respond({ok: true, article, selection: readSelection(entries, body)});
       }
     } catch (error) {
-      respond({ok: false, error: error.message || '读取 PMC 论文失败。'});
+      respond({ok: false, error: error.message || '读取论文失败。'});
     }
   });
 })();

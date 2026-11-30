@@ -94,4 +94,5 @@ async function run(channel) {
   }
 }
 
-run(process.argv[2] || 'msedge').catch(error => { console.error(error); process.exitCode = 1; });
+module.exports = {mockCompletions, checkReading};
+if (require.main === module) run(process.argv[2] || 'msedge').catch(error => { console.error(error); process.exitCode = 1; });

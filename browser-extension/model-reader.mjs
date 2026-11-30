@@ -1,5 +1,5 @@
 import {getProvider, hasModelPermission} from './model-providers.mjs';
-import {pmcidForUrl} from './reader.mjs';
+import {sourceForArticle} from './reader.mjs';
 
 // The panel already loads this bundled parser. Standalone module consumers
 // (including the Node tests) use the same copy to interpret Markdown links.
@@ -15,11 +15,11 @@ const SYSTEM = '你是生物医学文献阅读助手。仅依据所给资料，�
 
 function passagesFor({article, mode, selection, question, reading_depth}) {
   if (reading_depth != null && !['quick', 'deep'].includes(reading_depth)) throw Error('请选择速读或精读。');
-  if (!article || typeof article.pmcid !== 'string' || !/^PMC[1-9]\d{0,11}$/.test(article.pmcid) || pmcidForUrl(article.url) !== article.pmcid ||
+  if (!sourceForArticle(article) ||
       typeof article.title !== 'string' || !article.title.trim() || article.title.length > 2000 ||
       !Array.isArray(article.paragraphs) || !article.paragraphs.length || article.paragraphs.length > 10000 ||
       !['article', 'selection'].includes(mode) || (question != null && (typeof question !== 'string' || question.length > 5000))) {
-    throw Error('论文或问题格式有误，请重新获取 PMC 网页正文。');
+    throw Error('论文来源或问题格式有误，请重新获取 PMC 或 Frontiers 网页正文。');
   }
   const paragraphs = article.paragraphs;
   const ids = new Set();
@@ -27,7 +27,7 @@ function passagesFor({article, mode, selection, question, reading_depth}) {
   for (const p of paragraphs) {
     if (!p || typeof p.id !== 'string' || !/^P[1-9]\d{0,5}$/.test(p.id) || ids.has(p.id) || typeof p.text !== 'string' || !p.text.trim() ||
         (p.section != null && (typeof p.section !== 'string' || p.section.length > 2000))) {
-      throw Error('来源段落缺失或编号重复，请重新获取 PMC 网页正文。');
+      throw Error('来源段落缺失或编号重复，请重新获取网页正文。');
     }
     ids.add(p.id);
     size += p.text.length + (p.section || '').length;
@@ -38,7 +38,7 @@ function passagesFor({article, mode, selection, question, reading_depth}) {
   const selected = selection?.paragraphIds;
   if (!Array.isArray(selected) || !selected.length || selected.length > paragraphs.length ||
       typeof selection.text !== 'string' || selection.text.length > ARTICLE_LIMIT) {
-    throw Error('请在当前 PMC 论文中重新选取要解读的文字。');
+    throw Error('请在当前论文中重新选取要解读的文字。');
   }
   const first = paragraphs.findIndex(p => p.id === selected[0]);
   const subset = paragraphs.slice(first, first + selected.length);

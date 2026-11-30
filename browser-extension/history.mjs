@@ -1,15 +1,32 @@
-// An article may change on PMC. Keep the exact paragraph snapshot used by each
+// An article may change on its host site. Keep the exact paragraph snapshot used by each
 // answer, and share identical snapshots across all questions about that paper.
 let database;
 function openDatabase() {
   if (!database) database = new Promise((resolve, reject) => {
-    const request = indexedDB.open('bioreader-pmc', 1);
-    request.onupgradeneeded = () => {
+    const request = indexedDB.open('bioreader-pmc', 2);
+    request.onupgradeneeded = event => {
       const db = request.result;
-      db.createObjectStore('articles');
-      db.createObjectStore('records', {keyPath: 'id'}).createIndex('pmcid', 'pmcid');
+      if (!event.oldVersion) {
+        db.createObjectStore('articles');
+        db.createObjectStore('records', {keyPath: 'id'}).createIndex('articleKey', 'articleKey');
+        return;
+      }
+      const records = request.transaction.objectStore('records');
+      records.createIndex('articleKey', 'articleKey');
+      const reader = records.openCursor();
+      reader.onsuccess = () => {
+        const cursor = reader.result;
+        if (!cursor) return;
+        cursor.update({...cursor.value, articleKey: cursor.value.pmcid});
+        cursor.continue();
+      };
+      records.deleteIndex('pmcid');
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => { db.close(); database = null; };
+      resolve(db);
+    };
     request.onerror = () => { database = null; reject(request.error); };
   });
   return database;
@@ -24,8 +41,8 @@ async function readStore(name, get) {
   });
 }
 
-export async function recordsFor(pmcid) {
-  const rows = await readStore('records', store => store.index('pmcid').getAll(pmcid));
+export async function recordsFor(articleKey) {
+  const rows = await readStore('records', store => store.index('articleKey').getAll(articleKey));
   return rows.sort((a, b) => b.created - a.created);
 }
 
