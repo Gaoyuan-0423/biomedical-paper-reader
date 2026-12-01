@@ -1,13 +1,17 @@
 # BioReader · 网页文献解读
 
-在 Chrome 或 Microsoft Edge 打开 PMC 或 Frontiers 期刊官网的 HTML 全文页。原文留在左边，右侧 BioReader 可速读、精读、回答选段问题、用引用定位原文，也可下载独立的 Markdown 文件。插件可以单独使用，也能与桌面版配合。
+在 Chrome 或 Microsoft Edge 打开 PMC、Frontiers、PLOS、Nature 或 SpringerLink 的 HTML 论文全文页。原文留在左边，右侧 BioReader 可速读、精读、回答选段问题、用引用定位原文，也可下载独立的 Markdown 文件。插件可以单独使用，也能与桌面版配合。
 
 ## 只用浏览器插件
 
 1. 将插件 ZIP 解压到一个准备长期保留的文件夹。在 Chrome 打开 `chrome://extensions`，或在 Edge 打开 `edge://extensions`，开启「开发者模式」，点「加载已解压的扩展程序」，选择包含 `manifest.json` 的文件夹。已从同一文件夹加载旧版的用户，更新该目录后在扩展管理页点「重新加载」，可以沿用原有的本地阅读记录。
-2. 打开一篇全文，点击浏览器工具栏里的 BioReader 图标。在 Frontiers 首次使用时，点「启用 Frontiers 官网阅读」并允许访问该网站。支持 Frontiers 期刊网址中以 `/full` 结尾的 HTML 全文页。[PMC 全文示例](https://pmc.ncbi.nlm.nih.gov/articles/PMC3531190/) · [Frontiers 全文示例](https://www.frontiersin.org/journals/immunology/articles/10.3389/fimmu.2026.1981010/full)
+2. 打开一篇全文，点击浏览器工具栏里的 BioReader 图标。在期刊官网首次使用时，点「启用」及当前网站的名称并允许访问该站点。有些浏览器在授权前隐藏当前网址，这时可从列出的站点里选对应的一家。
 3. 在侧栏设置中选择 **DeepSeek** 或 **智谱 GLM**，填写该服务的 API Key，保存时按浏览器提示授权访问所选模型服务。首次使用模型须有可用的 API 账户和额度；调用计费按该账户的服务规则执行。服务与密钥入口见 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 和 [智谱开放平台](https://bigmodel.cn/usercenter/proj-mgmt/apikeys)。
 4. 在侧栏选「速读」「精读」或「选段提问」，再点下方的开始按钮。回答里的 `[P3]` 等按钮会滚回对应原段并短暂高亮。
+
+支持的官网页面包括 Frontiers 的 `/full`、PLOS 的 `/article?id=…`、Nature 的 `/articles/…` 和 SpringerLink 的 `/article/论文DOI`。速读、精读和选段提问使用当前页面已显示的正文。如果官网只展示摘要或订阅预览，侧栏会提示打开可访问的全文。
+
+可直接试读的文章包括 [PMC](https://pmc.ncbi.nlm.nih.gov/articles/PMC3531190/)、[Frontiers in Immunology](https://www.frontiersin.org/journals/immunology/articles/10.3389/fimmu.2026.1981010/full)、[PLOS ONE](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0306439)、[Scientific Reports](https://www.nature.com/articles/s41598-024-54977-y) 和 [BMC Geriatrics](https://link.springer.com/article/10.1186/s12877-024-05362-x)。
 
 如果全文页提供可识别的公开文件链接，标题下会出现「论文文件」。展开后可查看正文 PDF、补充材料、补充表格和公开同行评议文件。点击文件名会在新标签页打开来源链接，具体打开或下载方式由原站决定。「下载文件清单 (.md)」会单独保存题名、来源和文件链接。这两个操作都可以在配置模型或连接桌面版之前使用。
 
@@ -29,13 +33,13 @@
 
 - 插件独立模式会把本次解读所需的资料直接发送到用户选择的官方模型服务。DeepSeek 和智谱的请求分别发送到 `api.deepseek.com` 和 `open.bigmodel.cn`。选择服务并保存设置时，浏览器只申请相应域名的权限。
 - API Key 默认只保留在当前浏览器会话中，关闭并重新启动浏览器后需要再次输入。主动勾选记住密钥时，密钥会存入本机浏览器的扩展存储，不通过浏览器同步发送到其他设备。侧栏设置支持清除密钥。
-- 插件安装时可读取 PMC 网页。Frontiers 网站访问权限在首次启用时单独申请。查看历史、定位原段和下载 Markdown 都在本机完成。
+- 插件安装时可读取 PMC 网页。其他四个期刊网站在各自首次启用时单独申请访问权限。查看历史、定位原段和下载 Markdown 都在本机完成。
 
 ## 配合 BioReader 桌面版
 
 有两种可组合的用法。
 
-- **使用插件模型，按需入库。** 在配套 BioReader 桌面版中打开「设置 → 文献浏览器插件 → 获取连接码」，回到侧栏的桌面连接设置粘贴。按浏览器提示允许访问本机服务后，点击「保存到 BioReader」即可归到对应论文。Frontiers 使用 DOI 匹配已有文献，新论文会创建题录。相同 DOI 的 PMC 解读和官网解读可以保存在同一篇文献下，并各自链接到采集时的网站。桌面端在「笔记 → 网页文献解读」展开查看。旧桌面版仅接收 PMC 来源，Frontiers 入库需要带此功能的配套桌面版或源码版。
+- **使用插件模型，按需入库。** 在配套 BioReader 桌面版中打开「设置 → 文献浏览器插件 → 获取连接码」，回到侧栏的桌面连接设置粘贴。按浏览器提示允许访问本机服务后，点击「保存到 BioReader」即可归到对应论文。期刊官网解读使用 DOI 匹配已有文献，新论文会创建题录。相同 DOI 的 PMC 解读和官网解读可以保存在同一篇文献下，并各自链接到采集时的网站。桌面端在「笔记 → 网页文献解读」展开查看。请使用支持对应期刊网站的配套桌面版或源码版。
 - **直接使用桌面模型。** 在侧栏选择桌面模式并配对。解读使用桌面版配置的文本模型，API Key 留在桌面端。已配对的旧版插件用户沿用桌面模式，也可以随时切换为插件独立模式。
 
 使用桌面模型或入库时需要保持配对的 BioReader 运行。应用重启后请从设置获取新连接码。选择独立模式后，只有主动配对或使用入库功能才需要桌面连接。

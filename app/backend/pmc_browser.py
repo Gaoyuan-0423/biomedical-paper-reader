@@ -5,6 +5,7 @@ import json
 import re
 import unicodedata
 from typing import Literal
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from fastapi import HTTPException
@@ -44,6 +45,36 @@ SYSTEM = (
 )
 
 
+def publisher_source(url):
+    """Return a registered publisher's canonical article URL and DOI."""
+    if match := FRONTIERS_URL.fullmatch(url):
+        return url.rstrip('/'), match[1]
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    if parts.scheme != 'https':
+        return None
+    host = parts.netloc.lower()
+    path = parts.path.removesuffix('/')
+    origin = 'https://' + host
+    if host == 'journals.plos.org' and re.fullmatch(r'/[a-z][a-z0-9-]*/article', path):
+        ids = parse_qs(parts.query, keep_blank_values=True).get('id', [])
+        if len(ids) == 1 and re.fullmatch(r'10\.1371/journal\.[a-z]+\.[0-9]+', ids[0], re.I | re.ASCII):
+            doi = ids[0].lower()
+            return origin + path + '?id=' + doi, doi
+    elif host == 'www.nature.com':
+        match = re.fullmatch(r'/articles/([a-z0-9][a-z0-9._-]{0,179})', path, re.I | re.ASCII)
+        if match and re.search(r'[0-9]', match[1]) and not match[1].lower().endswith('.pdf'):
+            return origin + path, '10.1038/' + match[1].lower()
+    elif host == 'link.springer.com':
+        # Preserve the case of older Springer paths such as BF03349590.
+        match = re.fullmatch(r'/article/(10\.[0-9]{4,9}/[a-z0-9][a-z0-9._()-]{0,179})', path, re.I | re.ASCII)
+        if match and not match[1].lower().endswith('.pdf'):
+            return origin + path, match[1].lower()
+    return None
+
+
 class Paragraph(BaseModel):
     id: str = Field(pattern=PARAGRAPH_ID)
     section: str = Field(default='', max_length=2000)
@@ -65,13 +96,13 @@ class WebSource(BaseModel):
             if match[1] != self.pmcid:
                 raise ValueError('PMC 文章地址与 PMCID 不匹配')
             self.url = self.url.rstrip('/') + '/'
-        elif match := FRONTIERS_URL.fullmatch(self.url):
-            if doi != match[1]:
-                raise ValueError('Frontiers 全文地址与 DOI 不匹配')
-            self.url = self.url.rstrip('/')
+        elif source := publisher_source(self.url):
+            if doi != source[1]:
+                raise ValueError('期刊官网全文地址与 DOI 不匹配')
+            self.url = source[0]
             self.doi = doi
         else:
-            raise ValueError('请使用受支持的 PMC 或 Frontiers 全文地址')
+            raise ValueError('请使用受支持的期刊官网或 PMC 全文地址')
         return self
 
 
@@ -413,7 +444,7 @@ def saved_note(body):
         note['pmcid'] = article.pmcid
     # PMC note hashes were calculated without a DOI. Keep their original shape
     # so retrying a save against an existing library remains idempotent.
-    if FRONTIERS_URL.fullmatch(article.url):
+    if not PMC_URL.fullmatch(article.url):
         note['doi'] = article.doi
     if body.mode == 'article' and body.reading_depth:
         note['reading_depth'] = body.reading_depth
@@ -427,11 +458,15 @@ def identifiers(record):
     pmcid = str(record.get('pmcid') or '').strip().upper()
     if not doi or not pmcid:
         for field in ('article_url', 'import_url', 'url'):
-            url = str(record.get(field) or '').split('#', 1)[0].split('?', 1)[0]
-            if not pmcid and (match := PMC_URL.fullmatch(url)):
+            url = str(record.get(field) or '').split('#', 1)[0]
+            page = url.split('?', 1)[0]
+            if not pmcid and (match := PMC_URL.fullmatch(page)):
                 pmcid = match[1]
-            if not doi and (match := FRONTIERS_URL.fullmatch(url)):
-                doi = match[1]
+            if not doi:
+                # Legacy Frontiers imports may carry tracking; PLOS keeps identity in the query.
+                lookup = page if page.startswith('https://www.frontiersin.org/') else url
+                if source := publisher_source(lookup):
+                    doi = source[1]
     return {k: v for k, v in {'doi': doi, 'pmid': str(record.get('pmid') or '').strip(),
                                'pmcid': pmcid}.items() if v}
 

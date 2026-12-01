@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "BioReader · 网页文献解读",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "minimum_chrome_version": "116",
-  "description": "在 PMC 或 Frontiers 期刊全文旁速读、精读、对选段提问，点击引用返回原文，下载 Markdown 或保存到 BioReader。",
+  "description": "在 PMC、Frontiers、PLOS、Nature 或 SpringerLink 论文全文旁速读、精读、对选段提问，点击引用返回原文，下载 Markdown 或保存到 BioReader。",
   "permissions": [
     "sidePanel",
     "scripting",
@@ -24,6 +24,9 @@
   },
   "optional_host_permissions": [
     "https://www.frontiersin.org/*",
+    "https://journals.plos.org/*",
+    "https://www.nature.com/*",
+    "https://link.springer.com/*",
     "https://api.deepseek.com/*",
     "https://open.bigmodel.cn/*",
     "http://127.0.0.1/*"

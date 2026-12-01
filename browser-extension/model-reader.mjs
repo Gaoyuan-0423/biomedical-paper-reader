@@ -19,7 +19,7 @@ function passagesFor({article, mode, selection, question, reading_depth}) {
       typeof article.title !== 'string' || !article.title.trim() || article.title.length > 2000 ||
       !Array.isArray(article.paragraphs) || !article.paragraphs.length || article.paragraphs.length > 10000 ||
       !['article', 'selection'].includes(mode) || (question != null && (typeof question !== 'string' || question.length > 5000))) {
-    throw Error('论文来源或问题格式有误，请重新获取 PMC 或 Frontiers 网页正文。');
+    throw Error('论文来源或问题格式有误，请重新读取当前论文的网页正文。');
   }
   const paragraphs = article.paragraphs;
   const ids = new Set();

@@ -125,6 +125,57 @@ class PmcReadingTests(unittest.TestCase):
         self.assertEqual(saved['paperId'], existing['id'])
         self.assertEqual(main.get_paper(existing['id'])['doi'], doi)
 
+    def test_publisher_urls_share_doi_with_library_and_keep_source_links(self):
+        publishers = [
+            ('10.1371/journal.pone.0000308', 'https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0000308'),
+            ('10.1038/s41586-020-2649-2', 'https://www.nature.com/articles/s41586-020-2649-2'),
+            ('10.1007/bf03349590', 'https://link.springer.com/article/10.1007/BF03349590'),
+        ]
+        local = self.enterContext(TestClient(main.app, base_url='http://127.0.0.1:8765'))
+        code = local.post('/api/pmc-browser/pair', headers={'X-BioReader-Client': 'settings'}).json()['code']
+        self.addCleanup(local.delete, '/api/pmc-browser/pair', headers={'X-BioReader-Client': 'settings'})
+        headers = {'Authorization': 'Bearer ' + code.rsplit(':', 1)[1], 'Origin': 'chrome-extension://' + 'b'*32}
+        for index, (doi, url) in enumerate(publishers):
+            with self.subTest(url=url):
+                landing = url + ('&' if '?' in url else '?') + 'utm_source=example#results'
+                article = {'title': 'Publisher example', 'url': landing, 'doi': doi, 'paragraphs': self.article['paragraphs']}
+                paper = main.create_identifier_paper({'title': 'Original import', 'url': landing, '_link': {'article_url': landing}})
+                body = {'article': article, 'mode': 'selection', 'selection': self.selection}
+                with (patch.object(main, 'load_settings', return_value=self.settings),
+                      patch.object(pmc.llm, 'chat_once', AsyncMock(return_value='Source observation [P2].'))):
+                    result = local.post('/api/pmc-browser/analyze', headers=headers, json=body)
+                self.assertEqual(result.status_code, 200, result.text)
+                body.update(result.json())
+                saved = local.post('/api/pmc-browser/save', headers=headers, json=body)
+                self.assertEqual(saved.status_code, 200, saved.text)
+                self.assertEqual(saved.json(), {'paperId': paper['id'], 'duplicate': False})
+                body['article'] = {**article, 'url': url}
+                self.assertEqual(local.post('/api/pmc-browser/save', headers=headers, json=body).json()['duplicate'], True)
+                cross_id = f'PMC{33310 + index}'
+                pmc_url = 'https://pmc.ncbi.nlm.nih.gov/articles/' + cross_id + '/'
+                body['article'] = {**article, 'pmcid': cross_id, 'url': pmc_url}
+                self.assertEqual(local.post('/api/pmc-browser/save', headers=headers, json=body).json(),
+                                 {'paperId': paper['id'], 'duplicate': False})
+                notes = local.get('/api/papers/' + paper['id']).json()['pmc_browser_notes']
+                self.assertEqual([n['url'] for n in notes], [url, pmc_url])
+                self.assertEqual(notes[0]['doi'], doi)
+                self.assertEqual(notes[0]['sources'][0]['anchor'], 'results-1')
+                with self.assertRaises(ValidationError):
+                    self.reading(article={**article, 'doi': '10.1234/other'})
+        self.assertEqual(len(main.list_meta()), 3)
+
+    def test_publisher_source_rejects_non_article_paths_and_ambiguous_ids(self):
+        for url in (
+                'https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0001&id=10.1371/journal.pone.0001',
+                'https://journals.plos.org/plosone/article/file?id=10.1371/journal.pone.0001',
+                'https://link.springer.com/login?next=/article/10.1007/example',
+                'https://link.springer.com/article/10.1007/example.pdf',
+                'https://www.nature.com/articles/latest',
+                'https://www.nature.com@elsewhere.example/articles/s41586-020-2649-2',
+                'https://www.nature.com/articles/s41586-020-2649-2.pdf'):
+            with self.subTest(url=url):
+                self.assertIsNone(pmc.publisher_source(url))
+
     def test_article_depth_survives_analyze_save_and_reopen_with_legacy_support(self):
         model = AsyncMock(return_value='证据 【p 1–P2】。')
         with patch.object(pmc.llm, 'chat_once', model):
