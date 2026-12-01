@@ -1,7 +1,26 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {articleKeyForUrl, connectionFrom, fileListMarkdown, pmcidForUrl, markdownFile, sourceForArticle} from '../reader.mjs';
+import {articleKeyForUrl, connectionFrom, fileListMarkdown, pmcidForUrl, markdownFile, sourceForArticle, sourceForUrl} from '../reader.mjs';
+
+test('publisher identity preserves the canonical article and separates editions', () => {
+  const plos = 'https://journals.plos.org/plosone/article';
+  const nature = 'https://www.nature.com/articles/s41598-024-54977-y';
+  const springer = 'https://link.springer.com/article/10.1038/s41598-024-54977-y';
+  const plosDoi = '10.1371/journal.pone.0306439';
+  const encoded = plos + '?utm_campaign=journal&id=' + encodeURIComponent(plosDoi) + '#results';
+  assert.deepEqual(sourceForUrl(encoded), {key:'plos:' + plosDoi, doi:plosDoi, site:'PLOS', url:plos + '?id=' + plosDoi});
+  const natureRecord = sourceForUrl(nature + '?utm_source=feed#Sec1');
+  assert.equal(natureRecord.url, nature);
+  assert.notEqual(natureRecord.key, sourceForUrl(springer).key);
+  assert.equal(sourceForArticle({url:nature, doi:'10.1038/a-different-article'}), null);
+  for (const address of [plos + '?id=' + plosDoi + '&id=10.1371/journal.pone.0000001', nature + '.pdf',
+    nature + '/figures/1', springer + '/tables/2', 'https://www.nature.com/articles/latest',
+    plos.replace('/article','/article/file') + '?id=' + plosDoi]) assert.equal(sourceForUrl(address), null);
+  const mixed = sourceForUrl('https://link.springer.com/article/10.1007/BF01234567?tracking=1');
+  assert.equal(mixed.doi, '10.1007/bf01234567');
+  assert.equal(mixed.url, 'https://link.springer.com/article/10.1007/BF01234567');
+});
 
 test('export paper file links before a reading exists and keep publisher labels literal', () => {
   const article = {pmcid:'PMC123', title:'Files [study]', url:'https://pmc.ncbi.nlm.nih.gov/articles/PMC123/'};

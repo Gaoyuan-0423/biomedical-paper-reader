@@ -91,7 +91,7 @@ test('missing permissions, invalid settings and stale selections never reach a p
     {text: 'Consent', paragraphIds: ['P1', 'P2']}, {text: 'Consent', paragraphIds: ['P2', 'P1']}]) {
     await assert.rejects(analyzeWithModel({...selected, selection: range}, config, key, offline), /选/);
   }
-  await assert.rejects(analyzeWithModel({...input, article: {...article, pmcid: 'PMC111'}}, config, key, offline), /PMC/);
+  await assert.rejects(analyzeWithModel({...input, article: {...article, pmcid: 'PMC111'}}, config, key, offline), /论文来源/);
   await assert.rejects(analyzeWithModel({...input, reading_depth: 'turbo'}, config, key, offline), /速读或精读/);
   assert.equal(calls, 0);
 });

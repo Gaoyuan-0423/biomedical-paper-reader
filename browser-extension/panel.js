@@ -1,5 +1,5 @@
 import {articleKeyForUrl, articleReadingLabel, callDesktop, connectionFrom, fileKinds, fileListMarkdown,
-  FRONTIERS_ORIGIN, markdownFile, sourceForArticle} from './reader.mjs';
+  markdownFile, publisherSites, sourceForArticle, sourceForUrl} from './reader.mjs';
 import {persistRecord, recordsFor, snapshotFor} from './history.mjs';
 import {PROVIDERS, clearModelCredentials, getModelCredentials, getModelSettings, hasModelPermission,
   requestDesktopPermission, saveModelSettings, setModelMode} from './model-providers.mjs';
@@ -84,7 +84,7 @@ function pageMessage(message) {
   recordRevision++;
   el('workspace').hidden = true;
   el('article-resources').open = false;
-  el('grant-frontiers').hidden = true;
+  el('publisher-grants').hidden = true;
   pageStatus.hidden = false;
   pageStatus.textContent = message;
 }
@@ -119,14 +119,14 @@ async function sendToArticle(tabId, message) {
     return await chrome.tabs.sendMessage(tabId, message);
   } catch {
     // A reloaded article can already be visible while publisher assets are still loading.
-    await chrome.scripting.executeScript({target: {tabId}, files: ['pmc-content.js'], injectImmediately: true});
+    await chrome.scripting.executeScript({target: {tabId}, files: ['article-source.js', 'pmc-content.js'], injectImmediately: true});
     return chrome.tabs.sendMessage(tabId, message);
   }
 }
 
 async function readTab(tab, includeResources = false) {
   const articleKey = articleKeyForUrl(tab?.url);
-  if (!articleKey || !Number.isInteger(tab.id)) throw Error('请在当前标签页打开 PMC 或 Frontiers 的论文全文页。');
+  if (!articleKey || !Number.isInteger(tab.id)) throw Error('请在当前标签页打开支持的论文全文页。');
   const data = await sendToArticle(tab.id, {type: 'pmc:read', includeResources});
   if (!data?.ok || !data.article?.paragraphs?.length) throw Error(data?.error || '暂时无法读取文章正文，请等待全文加载后重试。');
   if (sourceForArticle(data.article)?.key !== articleKey) throw Error('标签页已切换，请在当前论文中重试。');
@@ -258,15 +258,20 @@ async function refresh() {
   try {
     const tab = await activeTab();
     if (token !== revision) return;
-    const key = articleKeyForUrl(tab?.url);
-    if (!key || key.startsWith('frontiers:')) {
-      // Before a host grant, Edge and Chrome may omit the active tab's URL.
-      const permitted = await chrome.permissions.contains({origins: [FRONTIERS_ORIGIN]});
+    const source = sourceForUrl(tab?.url);
+    const key = source?.key;
+    if (!source || !source.pmcid) {
+      // Browsers can hide tab.url until the reader grants access to that publisher.
+      const candidates = tab?.url ? publisherSites.filter(site => site.site === source?.site) : publisherSites;
+      const permissions = await Promise.all(candidates.map(site => chrome.permissions.contains({origins: [site.origin + '/*']})));
       if (token !== revision) return;
-      if (!key || !permitted) {
-        pageMessage('请打开 PMC 或 Frontiers 的 HTML 全文页。' +
-          (!permitted && (!tab?.url || key) ? '首次在 Frontiers 阅读，请启用该网站。' : ''));
-        el('grant-frontiers').hidden = permitted || Boolean(tab?.url && !key);
+      const missing = candidates.filter((_, index) => !permissions[index]);
+      if (!source || missing.length) {
+        pageMessage(missing.length && source ? '请启用 ' + source.site + ' 官网阅读。' :
+          '请打开 PMC、Frontiers、PLOS、Nature 或 SpringerLink 的 HTML 论文全文页。' +
+          (missing.length ? '首次阅读期刊官网时，请启用对应网站。' : ''));
+        for (const site of publisherSites) el('grant-' + site.id).hidden = !missing.includes(site);
+        el('publisher-grants').hidden = !missing.length;
         return;
       }
     }
@@ -276,7 +281,7 @@ async function refresh() {
     if (token !== revision) return;
     view = next;
     pageStatus.hidden = true;
-    el('grant-frontiers').hidden = true;
+    el('publisher-grants').hidden = true;
     el('workspace').hidden = false;
     el('paper-meta').textContent = (next.article.pmcid || next.article.doi) + ' · ' + next.article.paragraphs.length + ' 个原文段落';
     el('paper-title').textContent = next.article.title;
@@ -449,14 +454,21 @@ async function download() {
   } catch (error) { recordMessage(record.id, error.message); }
 }
 
-el('grant-frontiers').onclick = async () => {
-  try {
-    if (await chrome.permissions.request({origins: [FRONTIERS_ORIGIN]})) await refresh();
-    else pageStatus.textContent = '要阅读 Frontiers 官网正文，请允许插件访问 www.frontiersin.org。';
-  } catch {
-    pageStatus.textContent = '未能启用 Frontiers，请在浏览器的扩展权限中检查网站访问设置。';
-  }
-};
+for (const site of publisherSites) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.id = 'grant-' + site.id;
+  button.textContent = '启用 ' + site.site + ' 官网阅读';
+  button.onclick = async () => {
+    try {
+      if (await chrome.permissions.request({origins: [site.origin + '/*']})) await refresh();
+      else pageStatus.textContent = '要阅读 ' + site.site + ' 正文，请允许插件访问 ' + new URL(site.origin).hostname + '。';
+    } catch {
+      pageStatus.textContent = '未能启用 ' + site.site + '，请检查浏览器的网站访问设置。';
+    }
+  };
+  el('publisher-grants').append(button);
+}
 el('model-provider').onchange = () => { providerForm(); el('model-message').textContent = ''; };
 el('model-mode').onchange = async () => {
   const mode = el('model-mode').value;
@@ -553,8 +565,11 @@ async function start() {
     }
   });
   chrome.tabs.onActivated.addListener(info => { if (info.windowId === windowId) refresh(); });
-  chrome.permissions.onAdded.addListener(change => { if (change.origins?.includes(FRONTIERS_ORIGIN)) refresh(); });
-  chrome.permissions.onRemoved.addListener(change => { if (change.origins?.includes(FRONTIERS_ORIGIN)) refresh(); });
+  const refreshSiteAccess = change => {
+    if (publisherSites.some(site => change.origins?.includes(site.origin + '/*'))) refresh();
+  };
+  chrome.permissions.onAdded.addListener(refreshSiteAccess);
+  chrome.permissions.onRemoved.addListener(refreshSiteAccess);
   chrome.tabs.onUpdated.addListener((id, change, tab) => {
     if (tab.windowId === windowId && tab.active && (change.url || change.status === 'complete')) refresh();
   });

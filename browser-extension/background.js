@@ -1,18 +1,18 @@
-import {articleKeyForUrl} from './reader.mjs';
+import {publisherSites, sourceForUrl} from './reader.mjs';
 import {fontFamilyCss, getTypography, watchTypography} from './typography.mjs';
 
-const articlePatterns = ['https://pmc.ncbi.nlm.nih.gov/articles/PMC*', 'https://www.frontiersin.org/journals/*/articles/*/full*'];
+const articlePatterns = ['https://pmc.ncbi.nlm.nih.gov/articles/PMC*', ...publisherSites.map(site => site.origin + site.pattern)];
 const pendingSheets = new Map();
 let articleRevision = 0;
 
 // Runs in the article's isolated world. Only the two display values cross the
 // boundary. No extension storage or paper text is exposed to this function.
-function styleArticle(size, family, expectedUrl) {
-  const expected = new URL(expectedUrl);
-  if (location.origin !== expected.origin || location.pathname !== expected.pathname) return false;
+function styleArticle(size, family, expectedUrl, selector) {
+  // PLOS identifies the paper in the query string.
+  if (location.href.split('#')[0] !== expectedUrl.split('#')[0]) return false;
   let body;
-  if (location.origin === 'https://www.frontiersin.org') {
-    body = document.querySelector('main .ArticleContent');
+  if (selector) {
+    body = document.querySelector(selector);
   } else {
     const article = document.querySelector('main article, article');
     body = article?.querySelector('.main-article-body, .article-body, .body') || article;
@@ -28,13 +28,16 @@ function styleArticle(size, family, expectedUrl) {
 }
 
 async function applyToTab(tab, settings) {
-  if (!tab?.id || !articleKeyForUrl(tab.url) || tab.discarded) return;
+  const source = sourceForUrl(tab?.url);
+  if (!tab?.id || !source || tab.discarded) return;
+  const selector = publisherSites.find(site => site.site === source.site)?.body || '';
   try {
     const revision = articleRevision;
     const {article} = settings || await getTypography();
     if (revision !== articleRevision) return;
     const [frame] = await chrome.scripting.executeScript({
-      target: {tabId: tab.id}, func: styleArticle, args: [article.size, fontFamilyCss(article.family), tab.url]
+      target: {tabId: tab.id}, injectImmediately: true, func: styleArticle,
+      args: [article.size, fontFamilyCss(article.family), tab.url, selector]
     });
     if (!frame?.result) return;
     // The DOM marker also survives a worker restart. Target the same document
@@ -72,7 +75,7 @@ watchTypography(settings => {
   return applyToOpenArticles(settings);
 }, 'article');
 
-// A reader can grant Frontiers access after the article has already loaded.
+// A publisher grant may arrive after the open article has loaded.
 chrome.permissions.onAdded.addListener(permissions => {
-  if (permissions.origins?.includes('https://www.frontiersin.org/*')) void applyToOpenArticles();
+  if (publisherSites.some(site => permissions.origins?.includes(site.origin + '/*'))) void applyToOpenArticles();
 });

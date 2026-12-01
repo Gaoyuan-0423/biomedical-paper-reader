@@ -82,9 +82,9 @@
 | --- | --- | --- |
 | [![补图 S1 显示配对组和仅取原发灶的对照组](docs/screenshots/comparison-supplement.png)](docs/screenshots/comparison-supplement.png) | [![证据卡保留完整配对人数、原句和补充 PDF 第 1 页](docs/screenshots/comparison-evidence.png)](docs/screenshots/comparison-evidence.png) | [![跨篇比较中的配对人数与对应证据](docs/screenshots/comparison-draft.png)](docs/screenshots/comparison-draft.png) |
 
-#### 在 Chrome 或 Edge 里解读 PMC 和 Frontiers 全文
+#### 在 Chrome 或 Edge 里解读论文全文
 
-在 PMC 或 Frontiers 期刊官网的 HTML 全文页打开 BioReader 侧栏，配置插件自己的 DeepSeek 或智谱 API Key，可以速读、精读，或选中一段提问。点击段号会跳回当前网站的原段。解读可下载为 Markdown，连接配套桌面版后也可按 DOI 归到对应文献。[安装与使用](browser-extension/README.md)
+在 PMC、Frontiers、PLOS、Nature 或 SpringerLink 的 HTML 全文页打开 BioReader 侧栏，配置插件自己的 DeepSeek 或智谱 API Key，可以速读、精读，或选中一段提问。点击段号会跳回当前网站的原段。解读可下载为 Markdown，连接配套桌面版后也可按 DOI 归到对应文献。[安装与使用](browser-extension/README.md)
 
 侧栏「论文文件」会列出页面提供的正文 PDF 和补充文件。无需配置模型即可打开原始链接，或把文件清单单独下载为 Markdown。
 

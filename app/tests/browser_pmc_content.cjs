@@ -5,7 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {chromium} = require('playwright');
 
-const script = fs.readFileSync(path.join(__dirname, '../../browser-extension/pmc-content.js'), 'utf8');
+const script = ['article-source.js', 'pmc-content.js']
+  .map(file => fs.readFileSync(path.join(__dirname, '../../browser-extension', file), 'utf8')).join('\n');
 const articleUrl = 'https://pmc.ncbi.nlm.nih.gov/articles/PMC1234567/';
 const fixture = `<!doctype html><meta name="citation_title" content="Example paper"><meta name="citation_pmid" content="2468">
 <link rel="canonical" href="${articleUrl}"><article><header><p>Author tools</p></header>

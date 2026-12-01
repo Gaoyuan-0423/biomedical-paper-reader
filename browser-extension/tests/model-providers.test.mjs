@@ -81,7 +81,8 @@ test('cancelled host permission keeps prior settings, grants are limited to decl
   const manifest = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url), 'utf8'));
   assert.deepEqual(manifest.host_permissions, ['https://pmc.ncbi.nlm.nih.gov/*']);
   const hosts = PROVIDERS.map(p => p.originPattern).concat('http://127.0.0.1/*');
-  assert.deepEqual(manifest.optional_host_permissions.sort(), [...hosts, 'https://www.frontiersin.org/*'].sort());
+  assert.deepEqual(manifest.optional_host_permissions.sort(), [...hosts, 'https://www.frontiersin.org/*', 'https://journals.plos.org/*',
+    'https://www.nature.com/*', 'https://link.springer.com/*'].sort());
   assert.ok(requested.every(p => hosts.includes(p)));
   for (const p of PROVIDERS) assert.equal(new URL(p.endpoint).origin + '/*', p.originPattern);
   assert.throws(() => getProvider('https://example.org'));

@@ -13,7 +13,11 @@
     '.img-box', '.text-right.font-secondary', '.license', '.article-actions'
   ].join(',');
   const headingSelector = ':scope > :is(h1,h2,h3,h4,h5,h6)';
+  const {sourceForUrl} = globalThis.BioReaderArticleSources;
   const frontiers = location.origin === 'https://www.frontiersin.org';
+  const plos = location.hostname === 'journals.plos.org';
+  const springerNature = ['www.nature.com', 'link.springer.com'].includes(location.hostname);
+  const journal = plos || springerNature;
   const headings = 'h1,h2,h3,h4,h5,h6';
   const frontiersExtras = '.ArticleFigure__header,.ArticleTable__header,.References,.Summary';
   const nonBodyHeading = /^(?:references|bibliography|literature cited|acknowledg(?:e)?ments?|associated data|contributor information)\s*[.:]?$/i;
@@ -23,18 +27,7 @@
   let highlight = null;
 
   function articleKeyForUrl(value) {
-    try {
-      const url = new URL(value);
-      if (url.username || url.password) return '';
-      if (url.origin === 'https://pmc.ncbi.nlm.nih.gov') {
-        return /^\/articles\/(PMC[1-9]\d{0,11})\/?$/.exec(url.pathname)?.[1] || '';
-      }
-      if (url.origin === 'https://www.frontiersin.org') {
-        const doi = /^\/journals\/[a-z0-9-]+\/articles\/(10\.3389\/[a-z0-9-]+\.\d{4}\.\d{1,12})\/full\/?$/.exec(url.pathname)?.[1];
-        if (doi) return 'frontiers:' + doi.toLowerCase();
-      }
-    } catch { /* Only recognized full-text URLs identify a source. */ }
-    return '';
+    return sourceForUrl(value)?.key || '';
   }
 
   function meta(name) {
@@ -42,6 +35,8 @@
   }
 
   function mainBody() {
+    if (plos) return document.querySelector('#artText');
+    if (springerNature) return document.querySelector('article .c-article-body');
     if (frontiers) return document.querySelector('main .ArticleContent');
     const article = document.querySelector('main article, article');
     return article?.querySelector('.main-article-body, .article-body, .body') || article;
@@ -70,7 +65,53 @@
     return url.origin === location.origin && url.pathname.toLowerCase().endsWith('/articles/' + article.doi + '/pdf');
   }
 
+  const review = /(?:(?:^|[^a-z])peer[\s_-]*review(?:[^a-z]|$)|reviewer[\s_-]*(?:report|comment)|author[\s_-]*(?:rebuttal|response)|response[\s_-]*to[\s_-]*reviewers?|decision[\s_-]*letter)/i;
+  const tabular = /(?:^|[^a-z])tables?[\s_.-]*s?\d+|(?:supplementary|\bs\d+)[\s_.-]+tables?\b/i;
+
+  function journalResources(article, body) {
+    const files = new Map();
+    const candidates = [document.querySelector('meta[name="citation_pdf_url"]'),
+      ...document.querySelectorAll('a#downloadPdf,a[data-track-action="download pdf"]'),
+      ...body.querySelectorAll(plos ? '.siTitle a[href], a[href*="article/file?"]' :
+        'section[data-title] a[href*="/esm/"],section[data-title] a[href*="MediaObjects/"]')];
+    for (const node of candidates) {
+      const raw = node?.content || node?.getAttribute('href');
+      if (!raw || node.closest('figure,.figure,table,.references,.c-article-references')) continue;
+      let url, path;
+      try {
+        url = new URL(raw, article.url);
+        path = decodeURIComponent(url.pathname);
+      } catch { continue; }
+      if (url.protocol !== 'https:' || url.username || url.password || url.port) continue;
+      let fulltext;
+      if (plos) {
+        const params = url.searchParams;
+        if (url.origin !== location.origin || url.pathname !== new URL(article.url).pathname + '/file' ||
+            [...params].length !== 2 || !params.has('id') || !params.has('type')) continue;
+        const id = params.get('id').toLowerCase();
+        fulltext = params.get('type') === 'printable' && id === article.doi;
+        if (!fulltext && !(params.get('type') === 'supplementary' && id.startsWith(article.doi + '.') &&
+            /^[a-z]\d+$/i.test(id.slice(article.doi.length + 1)))) continue;
+      } else {
+        if (url.search) continue;
+        const articlePath = new URL(article.url).pathname;
+        fulltext = url.origin === location.origin && path.toLowerCase() === (location.hostname === 'www.nature.com'
+          ? articlePath + '.pdf' : '/content/pdf/' + article.doi + '.pdf').toLowerCase();
+        if (!fulltext && !([location.hostname, 'static-content.springer.com', 'static-content.springer-cdn.net', 'media.springernature.com'].includes(url.hostname) &&
+            path.toLowerCase().includes('/esm/art:' + article.doi.toLowerCase() + '/mediaobjects/'))) continue;
+      }
+      url.hash = '';
+      const label = fulltext ? '正文 PDF' : normalize(node.closest('.siTitle')?.textContent || node.textContent) || path.split('/').pop();
+      const kind = fulltext ? 'fulltext' : review.test(label) ? 'review' :
+        tabular.test(label) || /\.(xlsx?|csv|tsv)$/i.test(path) ? 'table' : 'supplement';
+      const key = plos ? url.searchParams.get('id') : url.href;
+      if (!files.has(key)) files.set(key, {kind, label: label.slice(0, 160), url: url.href});
+    }
+    return [...files.values()];
+  }
+
   function paperResources(article, body) {
+    if (journal) return journalResources(article, body);
     const resources = new Map();
     const addPdf = url => resources.set(url.href, {kind: 'fulltext', label: '正文 PDF', url: url.href});
     const primary = publicFileUrl(meta('citation_pdf_url'), article.url);
@@ -88,9 +129,7 @@
     const root = frontiers ? body.closest('main') : body.closest('article');
     const rejected = 'nav,footer,.ref-list,.References,#references,[role="doc-bibliography"],figure,.img-box,.ArticleFigure,.ArticleTable,table';
     const attachmentBox = '.sm,.supplementary-material,.supplementary-materials,.SupplementaryMaterial,.Statement__Supplementarymaterial,#supplementary-material';
-    const review = /(?:(?:^|[^a-z])peer[\s_-]*review(?:[^a-z]|$)|reviewer[\s_-]*(?:report|comment)|author[\s_-]*(?:rebuttal|response)|response[\s_-]*to[\s_-]*reviewers?|decision[\s_-]*letter)/i;
     const supplement = /(?:supplement(?:ary|al|ing)?|supporting\s+(?:information|data|file)|additional\s+(?:data\s+)?file)/i;
-    const tabular = /(?:^|[^a-z])tables?[\s_.-]*s?\d+|(?:supplementary|\bs\d+)[\s_.-]+tables?\b/i;
     for (const link of (root || body).querySelectorAll('a[href]')) {
       if (link.closest(rejected)) continue;
       const url = publicFileUrl(link.getAttribute('href'), article.url);
@@ -152,6 +191,83 @@
     return !element.querySelector(sourceBlocks) && !element.querySelector('table,figure');
   }
 
+  const journalExtras = '.figure-inline-download,.caption_object,.caption_target,.ref-tooltip,.articleinfo,' +
+    '.c-article-recommendations,.c-article-references,.c-article-access-provider,.u-hide-print,.visually-hidden';
+  const ancillarySection = /^(?:supporting information|supplementary (?:information|material[s]?)|acknowledg(?:e)?ments?|references|bibliography|author contributions|funding)$/i;
+  const noFullText = '当前页面仅有摘要、订阅预览或缺少可读正文。请先在期刊官网打开可见的 HTML 全文。';
+
+  // Read rendered text directly so CSS-hidden material or tooltips inside a visible
+  // paragraph cannot enter model inputs or saved selections.
+  function journalText(range) {
+    const parts = [];
+    function visit(node) {
+      if (!range.intersectsNode(node)) return;
+      if (node.nodeType === Node.TEXT_NODE) {
+        const start = node === range.startContainer ? range.startOffset : 0;
+        const end = node === range.endContainer ? range.endOffset : node.length;
+        parts.push(node.data.slice(start, end));
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded + ',' + journalExtras + ',script,style,button')) return;
+      // display:contents has no box, but its children may still be visible.
+      if (getComputedStyle(node).display !== 'contents' &&
+          !node.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) return;
+      for (const child of node.childNodes) visit(child);
+      if (node.matches('br,td,th,p,li')) parts.push(' ');
+    }
+    const root = range.commonAncestorContainer;
+    if (root.nodeType === Node.TEXT_NODE && (root.parentElement.closest(excluded + ',' + journalExtras) ||
+        !root.parentElement.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}))) return '';
+    visit(root);
+    return normalize(parts.join(''));
+  }
+
+  function collectJournal(info, title, body) {
+    const preview = body?.querySelector('.c-article-access-provider__text');
+    if (!body || (preview?.checkVisibility() && /preview of subscription content/i.test(preview.textContent))) {
+      throw new Error(noFullText);
+    }
+    const regions = body.querySelectorAll(plos ? ':scope > .abstract, :scope > .section' :
+      ':scope > section[data-title="Abstract" i], :scope > .main-content');
+    const entries = [];
+    const range = document.createRange();
+    let hasBodyParagraph = false;
+    for (const region of regions) {
+      const regionTitle = normalize(region.querySelector(headingSelector)?.textContent);
+      if (ancillarySection.test(regionTitle)) continue;
+      const abstract = region.matches('.abstract,[data-title="Abstract" i]');
+      const outline = [];
+      let skipLevel = 0;
+      for (const node of region.querySelectorAll(headings + ',' + sourceBlocks + ',.figcaption')) {
+        if (node.closest(excluded + ',' + journalExtras) || !node.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) continue;
+        if (node.matches(headings)) {
+          if (node.closest('figure,.figure,table,.table-wrap')) continue;
+          const level = Number(node.tagName[1]);
+          if (skipLevel && level > skipLevel) continue;
+          const heading = normalize(node.textContent);
+          skipLevel = ancillarySection.test(heading) ? level : 0;
+          outline.length = level - 1;
+          outline.push(heading);
+          continue;
+        }
+        if (skipLevel || node.parentElement?.closest('.figcaption')) continue;
+        if (!node.matches('.figcaption') && !ownBlock(node)) continue;
+        range.selectNodeContents(node);
+        const text = journalText(range);
+        if (!text) continue;
+        const section = outline.filter(Boolean).join(' › ') || (abstract ? 'Abstract' : '正文');
+        const source = {id: 'P' + (entries.length + 1), text, section};
+        const previous = node.previousElementSibling;
+        const anchor = (plos && previous?.matches('a.link-target[id]') ? previous : node.closest('[id]'));
+        if (anchor?.id && anchor !== body && body.contains(anchor) && document.getElementById(anchor.id) === anchor) source.anchor = anchor.id;
+        if (!abstract && node.matches('p,div.p,li,blockquote') && !node.closest('figure,.figure,table')) hasBodyParagraph = true;
+        entries.push({node, source});
+      }
+    }
+    if (!hasBodyParagraph) throw new Error(noFullText);
+    return {article: {title, doi: info.doi, url: info.url, paragraphs: entries.map(entry => entry.source)}, entries, body};
+  }
+
   function collect() {
     const key = articleKeyForUrl(location.href);
     const canonical = document.querySelector('link[rel="canonical"]')?.href;
@@ -159,11 +275,13 @@
       throw new Error('全文页的文章标识与当前地址不符。');
     }
     const doi = meta('citation_doi').trim();
-    if (frontiers && doi && 'frontiers:' + doi.toLowerCase() !== key) {
+    const info = sourceForUrl(location.href);
+    if ((journal && !doi) || (info.doi && doi && info.doi.toLowerCase() !== doi.toLowerCase())) {
       throw new Error('官网题录 DOI 与全文地址不符，请重新打开论文。');
     }
     const body = mainBody();
     const title = meta('citation_title') || normalize(document.querySelector(frontiers ? 'main h1' : 'article h1')?.textContent);
+    if (journal && title) return collectJournal(info, title, body);
     if (!title || !body) throw new Error('尚未找到论文正文，请在全文加载后重试。');
 
     const entries = [];
@@ -239,7 +357,7 @@
       if (selected.compareBoundaryPoints(Range.END_TO_END, clipped) < 0) {
         clipped.setEnd(selected.endContainer, selected.endOffset);
       }
-      const text = readableText(clipped);
+      const text = journal ? journalText(clipped) : readableText(clipped);
       if (text) {
         pieces.push(text);
         paragraphIds.push(source.id);

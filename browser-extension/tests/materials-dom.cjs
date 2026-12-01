@@ -39,7 +39,7 @@ async function run() {
     await page.evaluate(() => {
       window.chrome.runtime = {onMessage: {addListener(fn) { window.readMaterials = fn; }}};
     });
-    await page.addScriptTag({path: path.join(__dirname, '..', 'pmc-content.js')});
+    for (const file of ['article-source.js', 'pmc-content.js']) await page.addScriptTag({path: path.join(__dirname, '..', file)});
     const read = includeResources => page.evaluate(include => new Promise(resolve => {
       window.readMaterials({type: 'pmc:read', includeResources: include}, {}, resolve);
     }), includeResources);

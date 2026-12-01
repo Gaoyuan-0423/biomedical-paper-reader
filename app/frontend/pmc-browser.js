@@ -2,6 +2,8 @@
   'use strict';
   const ui = global.BioI18n;
   const get = id => document.getElementById(id);
+  const publisherSites = {'https://www.frontiersin.org': 'Frontiers', 'https://journals.plos.org': 'PLOS',
+    'https://www.nature.com': 'Nature', 'https://link.springer.com': 'SpringerLink'};
   let displayed = null, activePaper = null, paired = false, revision = '', checking = false;
 
   function el(tag, text) {
@@ -11,8 +13,11 @@
   }
 
   function readingSource(record) {
-    const frontiers = /^https:\/\/www\.frontiersin\.org\/journals\/[a-z0-9-]+\/articles\/(10\.3389\/[a-z0-9-]+\.\d{4}\.\d{1,12})\/full\/?$/.exec(record.url);
-    if (frontiers && frontiers[1] === record.doi) return {site: 'Frontiers', url: record.url};
+    // Archive loading validates the article path and its DOI before returning the note.
+    if (record.doi && record.url) {
+      const url = new URL(record.url);
+      if (publisherSites[url.origin] && !url.username && !url.password) return {site: publisherSites[url.origin], url: url.href};
+    }
     if (/^PMC[1-9]\d*$/.test(record.pmcid)) {
       return {site: 'PMC', url: 'https://pmc.ncbi.nlm.nih.gov/articles/' + record.pmcid + '/'};
     }
@@ -20,9 +25,9 @@
   }
 
   function sourceLink(page, paragraph) {
-    const link = el('a', ui.t(page.site === 'PMC' ? '在 PMC 打开原文' : '在 Frontiers 打开原文'));
+    const link = el('a', ui.t('在 {site} 打开原文', {site: page.site}));
     let fragment = encodeURIComponent(paragraph?.anchor || '');
-    if (paragraph && page.site === 'Frontiers') {
+    if (paragraph && page.site !== 'PMC') {
       // The publisher's nearest stable anchor is sometimes a section heading.
       const text = paragraph.text.trim().replace(/\s+/g, ' ');
       const prefix = Array.from(text.slice(0, 322)).slice(0, 160).join('');

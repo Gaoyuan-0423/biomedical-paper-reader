@@ -1,21 +1,6 @@
-export const FRONTIERS_ORIGIN = 'https://www.frontiersin.org/*';
+import './article-source.js';
 
-export function sourceForUrl(value) {
-  try {
-    const url = new URL(value);
-    if (url.username || url.password) return null;
-    if (url.origin === 'https://pmc.ncbi.nlm.nih.gov') {
-      const pmcid = /^\/articles\/(PMC[1-9]\d{0,11})\/?$/.exec(url.pathname)?.[1];
-      if (pmcid) return {key: pmcid, pmcid, site: 'PMC', url: url.origin + '/articles/' + pmcid + '/'};
-    }
-    if (url.origin === 'https://www.frontiersin.org') {
-      const match = /^\/journals\/([a-z0-9-]+)\/articles\/(10\.3389\/[a-z0-9-]+\.\d{4}\.\d{1,12})\/full\/?$/.exec(url.pathname);
-      if (match) return {key: 'frontiers:' + match[2], doi: match[2], site: 'Frontiers',
-        url: url.origin + '/journals/' + match[1] + '/articles/' + match[2] + '/full'};
-    }
-  } catch { /* Missing or unsupported tab URL. */ }
-  return null;
-}
+export const {sourceForUrl, publisherSites} = globalThis.BioReaderArticleSources;
 
 export function articleKeyForUrl(value) {
   return sourceForUrl(value)?.key || '';
@@ -56,14 +41,16 @@ export async function callDesktop(code, operation, input) {
       body: JSON.stringify(input)
     });
   } catch {
-    throw Error('无法连接本机 BioReader。请打开支持 PMC 插件的版本，再复制当前连接码。');
+    throw Error('无法连接本机 BioReader。请打开支持网页解读插件的版本，再复制当前连接码。');
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     if ([401, 403].includes(response.status)) throw Error('连接码已失效或连接被拒绝，请从 BioReader 设置中重新复制。');
-    if (response.status === 422 && sourceForUrl(input?.article?.url)?.site === 'Frontiers' &&
-        Array.isArray(data.detail) && data.detail.some(e => e.loc?.at(-1) === 'pmcid' && e.type === 'missing')) {
-      throw Error('当前连接的桌面版要求 PMCID。请更新到支持 Frontiers 的 BioReader 桌面版。你也可以使用插件模型解读并下载 Markdown。');
+    const source = sourceForUrl(input?.article?.url);
+    if (response.status === 422 && source && !source.pmcid && Array.isArray(data.detail) &&
+        data.detail.some(e => e.loc?.at(-1) === 'pmcid' && e.type === 'missing' ||
+          e.loc?.includes('article') && String(e.msg).includes('请使用受支持的 PMC 或 Frontiers 全文地址'))) {
+      throw Error('请更新到支持 ' + source.site + ' 的 BioReader 桌面版。你也可以使用插件模型解读并下载 Markdown。');
     }
     throw Error(errorDetail(data, response.status));
   }
