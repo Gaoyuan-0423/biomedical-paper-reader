@@ -1,4 +1,5 @@
-import {articleKeyForUrl, articleReadingLabel, callDesktop, connectionFrom, FRONTIERS_ORIGIN, markdownFile, sourceForArticle} from './reader.mjs';
+import {articleKeyForUrl, articleReadingLabel, callDesktop, connectionFrom, fileKinds, fileListMarkdown,
+  FRONTIERS_ORIGIN, markdownFile, sourceForArticle} from './reader.mjs';
 import {persistRecord, recordsFor, snapshotFor} from './history.mjs';
 import {PROVIDERS, clearModelCredentials, getModelCredentials, getModelSettings, hasModelPermission,
   requestDesktopPermission, saveModelSettings, setModelMode} from './model-providers.mjs';
@@ -82,6 +83,7 @@ function pageMessage(message) {
   view = null;
   recordRevision++;
   el('workspace').hidden = true;
+  el('article-resources').open = false;
   el('grant-frontiers').hidden = true;
   pageStatus.hidden = false;
   pageStatus.textContent = message;
@@ -122,13 +124,37 @@ async function sendToArticle(tabId, message) {
   }
 }
 
-async function readTab(tab) {
+async function readTab(tab, includeResources = false) {
   const articleKey = articleKeyForUrl(tab?.url);
   if (!articleKey || !Number.isInteger(tab.id)) throw Error('请在当前标签页打开 PMC 或 Frontiers 的论文全文页。');
-  const data = await sendToArticle(tab.id, {type: 'pmc:read'});
+  const data = await sendToArticle(tab.id, {type: 'pmc:read', includeResources});
   if (!data?.ok || !data.article?.paragraphs?.length) throw Error(data?.error || '暂时无法读取文章正文，请等待全文加载后重试。');
   if (sourceForArticle(data.article)?.key !== articleKey) throw Error('标签页已切换，请在当前论文中重试。');
-  return {tabId: tab.id, articleKey, article: data.article, selection: data.selection || null};
+  return {tabId: tab.id, articleKey, article: data.article, selection: data.selection || null,
+    resources: (data.resources || []).filter(file => Object.hasOwn(fileKinds, file.kind) &&
+      typeof file.label === 'string' && file.url?.startsWith('https://'))};
+}
+
+function renderResources(resources) {
+  const list = el('resource-list');
+  list.replaceChildren();
+  el('article-resources').hidden = !resources.length;
+  el('resource-summary').textContent = '论文文件（' + resources.length + '）';
+  for (const file of resources) {
+    const item = document.createElement('li');
+    const link = document.createElement('a');
+    link.href = file.url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = file.label;
+    item.append(link);
+    if (fileKinds[file.kind] !== file.label) {
+      const kind = document.createElement('span');
+      kind.textContent = fileKinds[file.kind];
+      item.append(kind);
+    }
+    list.append(item);
+  }
 }
 
 async function allRecords(articleKey) {
@@ -245,7 +271,7 @@ async function refresh() {
       }
     }
     if (tab.id !== view?.tabId || key !== view.articleKey) pageMessage('正在读取论文正文…');
-    const next = await readTab(tab);
+    const next = await readTab(tab, true);
     next.records = await allRecords(next.articleKey);
     if (token !== revision) return;
     view = next;
@@ -254,6 +280,7 @@ async function refresh() {
     el('workspace').hidden = false;
     el('paper-meta').textContent = (next.article.pmcid || next.article.doi) + ' · ' + next.article.paragraphs.length + ' 个原文段落';
     el('paper-title').textContent = next.article.title;
+    renderResources(next.resources);
     updateControls();
     renderHistory();
   } catch (error) {
@@ -402,19 +429,22 @@ async function save() {
   }
 }
 
+function downloadMarkdown({filename, text}) {
+  const url = URL.createObjectURL(new Blob([text], {type: 'text/markdown;charset=utf-8'}));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
 async function download() {
   const record = selectedRecord();
   if (!record) return;
   try {
-    const {filename, text} = markdownFile(record, await snapshot(record));
-    const url = URL.createObjectURL(new Blob([text], {type: 'text/markdown;charset=utf-8'}));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    downloadMarkdown(markdownFile(record, await snapshot(record)));
     recordMessage(record.id, '已将 Markdown 交给浏览器下载。');
   } catch (error) { recordMessage(record.id, error.message); }
 }
@@ -499,6 +529,9 @@ el('history').onchange = () => { draft(view.articleKey).selectedId = el('history
 el('answer').onclick = event => { const ref = event.target.closest('.ref'); if (ref) jump(ref.dataset.sourceId); };
 el('save').onclick = save;
 el('download').onclick = download;
+el('download-resources').onclick = () => {
+  if (view?.resources.length) downloadMarkdown(fileListMarkdown(view.article, view.resources));
+};
 
 async function start() {
   windowId = (await chrome.windows.getCurrent()).id;

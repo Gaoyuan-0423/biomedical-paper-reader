@@ -86,6 +86,26 @@ export function articleReadingLabel(depth) {
   return '全文解读';
 }
 
+export const fileKinds = Object.freeze({fulltext: '正文 PDF', table: '补充表格', supplement: '补充材料', review: '同行评议'});
+
+function markdownLabel(value) {
+  return String(value || '').replace(/\s+/g, ' ').trim().replace(/[\\`*_~[\]<>|]/g, '\\$&');
+}
+
+export function fileListMarkdown(article, resources) {
+  const source = sourceForArticle(article);
+  if (!source) throw Error('无法确认文件清单所属的论文。');
+  const lines = ['# ' + markdownLabel(article.title), '', '[' + source.site + ' 原文](<' + source.url + '>)'];
+  if (article.doi) lines.push('', 'DOI ' + markdownLabel(article.doi));
+  lines.push('', '## 论文文件', '');
+  for (const {kind, label, url} of resources) {
+    const prefix = label === fileKinds[kind] ? '' : fileKinds[kind] + ' · ';
+    lines.push('- ' + prefix + '[' + markdownLabel(label) + '](<' + url.replaceAll('&', '&amp;') + '>)');
+  }
+  const identifier = source.pmcid || source.doi.replace('/', '_');
+  return {text: lines.join('\n') + '\n', filename: identifier + '-论文文件.md'};
+}
+
 export function markdownFile(record, article) {
   // Older PMC exports can contain only an identifier.
   const source = article.url ? sourceForArticle(article) : sourceForUrl('https://pmc.ncbi.nlm.nih.gov/articles/' + article.pmcid + '/');

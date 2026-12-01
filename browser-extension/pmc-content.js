@@ -47,6 +47,80 @@
     return article?.querySelector('.main-article-body, .article-body, .body') || article;
   }
 
+  function publicFileUrl(raw, base) {
+    if (!raw || raw.trim().startsWith('#')) return null;
+    let url;
+    try { url = new URL(raw, base); } catch { return null; }
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+    const hosts = frontiers
+      ? /^(?:www\.frontiersin\.org|public-pages-files(?:-\d{4})?\.frontiersin\.org|(?:frontiersin|frontiers|ndownloader)\.figshare\.com|figshare\.com)$/
+      : /^(?:pmc\.ncbi\.nlm\.nih\.gov|cdn\.ncbi\.nlm\.nih\.gov)$/;
+    if (!hosts.test(url.hostname)) return null;
+    // Material lists can be exported. Keep stable links, never session-bearing download URLs.
+    for (const [key, value] of url.searchParams) {
+      if (!/^(?:download|version)$/i.test(key) || !/^(?:\d+|true|false)?$/i.test(value)) return null;
+    }
+    url.hash = '';
+    return url;
+  }
+
+  function isPaperPdf(url, article) {
+    if (!url) return false;
+    if (!frontiers) return url.origin === location.origin && url.pathname.startsWith('/articles/' + article.pmcid + '/pdf/') && /\.pdf$/i.test(url.pathname);
+    return url.origin === location.origin && url.pathname.toLowerCase().endsWith('/articles/' + article.doi + '/pdf');
+  }
+
+  function paperResources(article, body) {
+    const resources = new Map();
+    const addPdf = url => resources.set(url.href, {kind: 'fulltext', label: '正文 PDF', url: url.href});
+    const primary = publicFileUrl(meta('citation_pdf_url'), article.url);
+    if (isPaperPdf(primary, article)) {
+      addPdf(primary);
+    } else {
+      for (const link of document.querySelectorAll('a[href^="pdf/"],a[href*="/pdf/"],a[href$="/pdf"]')) {
+        const url = publicFileUrl(link.getAttribute('href'), article.url);
+        if (isPaperPdf(url, article)) { addPdf(url); break; }
+      }
+    }
+
+    // PMC duplicates files in Associated Data. Use the resolved URL as the identity,
+    // since two separate attachments may have exactly the same visible label.
+    const root = frontiers ? body.closest('main') : body.closest('article');
+    const rejected = 'nav,footer,.ref-list,.References,#references,[role="doc-bibliography"],figure,.img-box,.ArticleFigure,.ArticleTable,table';
+    const attachmentBox = '.sm,.supplementary-material,.supplementary-materials,.SupplementaryMaterial,.Statement__Supplementarymaterial,#supplementary-material';
+    const review = /(?:(?:^|[^a-z])peer[\s_-]*review(?:[^a-z]|$)|reviewer[\s_-]*(?:report|comment)|author[\s_-]*(?:rebuttal|response)|response[\s_-]*to[\s_-]*reviewers?|decision[\s_-]*letter)/i;
+    const supplement = /(?:supplement(?:ary|al|ing)?|supporting\s+(?:information|data|file)|additional\s+(?:data\s+)?file)/i;
+    const tabular = /(?:^|[^a-z])tables?[\s_.-]*s?\d+|(?:supplementary|\bs\d+)[\s_.-]+tables?\b/i;
+    for (const link of (root || body).querySelectorAll('a[href]')) {
+      if (link.closest(rejected)) continue;
+      const url = publicFileUrl(link.getAttribute('href'), article.url);
+      if (!url || resources.has(url.href)) continue;
+      const path = url.pathname;
+      const pmcBin = /^\/articles\/(?:instance\/|PMC)(\d+)\/bin\//i.exec(path);
+      if (pmcBin && (frontiers || 'PMC' + pmcBin[1] !== article.pmcid)) continue;
+      const file = path.split('/').findLast(part => /\.(?:pdf|docx?|xls[xmb]?|csv|tsv|txt|pptx?|rtf|zip|gz|rar|7z|ods|jpe?g|png|tiff?|eps|mp[34]|mov|avi|wav|fasta|xml)$/i.test(part));
+      const figshareFile = frontiers && url.hostname.endsWith('figshare.com') && /\/(?:ndownloader\/)?files\/\d+\/?$/.test(path);
+      if (!file && !figshareFile) continue;
+      const box = link.closest(attachmentBox);
+      const section = link.closest('section');
+      const header = normalize(section?.querySelector(headingSelector)?.textContent);
+      const heading = normalize(box?.querySelector(':scope > .label,:scope > .caption.p > :first-child')?.textContent);
+      const text = normalize(link.textContent) || normalize(link.getAttribute('aria-label') || link.title);
+      const submitted = box?.querySelector(':scope > .caption.p > p > em')?.textContent;
+      const submittedName = /\.[a-z0-9]{2,5}$/i.test(submitted || '') ? normalize(submitted) : '';
+      const generic = /^(?:click here(?: for additional data file)?|(?:download|view|open)(?: (?:file|pdf))?)\.?$/i;
+      const label = !text || generic.test(text) ? submittedName || heading || file || header : text;
+      const evidence = [heading, submittedName, text, file].join(' ');
+      const reviewSection = link.closest('article.sub-article')?.querySelector('.front-matter h1');
+      const isReview = review.test(evidence) || review.test(header) || review.test(normalize(reviewSection?.textContent));
+      if (!isReview && !box && !supplement.test(evidence) && !supplement.test(header)) continue;
+      const isTable = /\.(?:xls[xmb]?|csv|tsv|ods)$/i.test(file || '') || tabular.test(evidence);
+      const kind = isReview ? 'review' : isTable ? 'table' : 'supplement';
+      resources.set(url.href, {kind, label: (label || '补充材料').slice(0, 160), url: url.href});
+    }
+    return [...resources.values()];
+  }
+
   // Use the same text normalization for stored paragraphs and range fragments.
   // Keeping inline text together preserves subscripts, gene names and punctuation.
   function readableText(range) {
@@ -220,7 +294,9 @@
         jump(message, entries, article);
         respond({ok: true});
       } else {
-        respond({ok: true, article, selection: readSelection(entries, body)});
+        const data = {ok: true, article, selection: readSelection(entries, body)};
+        if (message.includeResources !== false) data.resources = paperResources(article, body);
+        respond(data);
       }
     } catch (error) {
       respond({ok: false, error: error.message || '读取论文失败。'});
