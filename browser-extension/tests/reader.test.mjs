@@ -1,7 +1,17 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {articleKeyForUrl, connectionFrom, pmcidForUrl, markdownFile, sourceForArticle} from '../reader.mjs';
+import {articleKeyForUrl, connectionFrom, fileListMarkdown, pmcidForUrl, markdownFile, sourceForArticle} from '../reader.mjs';
+
+test('export paper file links before a reading exists and keep publisher labels literal', () => {
+  const article = {pmcid:'PMC123', title:'Files [study]', url:'https://pmc.ncbi.nlm.nih.gov/articles/PMC123/'};
+  const url = article.url + 'bin/table(1).xlsx?part=1&version=2';
+  const {filename, text} = fileListMarkdown(article, [{kind:'table', label:'Table [S1]\n(revised)', url}]);
+  assert.equal(filename, 'PMC123-论文文件.md');
+  assert.ok(text.includes('# Files \\[study\\]'));
+  assert.ok(text.includes('[PMC 原文](<' + article.url + '>)'));
+  assert.ok(text.includes('补充表格 · [Table \\[S1\\] (revised)](<' + url.replace('&', '&amp;') + '>)'));
+});
 
 test('restrict article and desktop locations', () => {
   assert.equal(pmcidForUrl('https://pmc.ncbi.nlm.nih.gov/articles/PMC123/#results'), 'PMC123');

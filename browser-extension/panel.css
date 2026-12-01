@@ -39,6 +39,13 @@ textarea { resize: vertical; }
 .modes button[aria-pressed=true] { background: var(--wash); color: var(--accent); font-weight: 700; }
 .reading-guide { margin: 8px 0; color: var(--muted); font-size: calc(13rem / 14); }
 .controls { padding-top: 0; }
+#article-resources { margin-bottom: 14px; padding-block: 6px; border-block: 1px solid var(--line); }
+#resource-summary { color: var(--accent); font-weight: 600; cursor: pointer; }
+#resource-list { list-style: none; padding: 0; margin: 4px 0 8px; }
+#resource-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; padding-block: 3px; }
+#resource-list span { color: var(--muted); font-size: calc(12rem / 14); }
+#resource-list a { color: var(--accent); overflow-wrap: anywhere; }
+#download-resources { margin-bottom: 4px; }
 .main-action { width: 100%; margin-top: 10px; }
 .selection-label, .result-heading { justify-content: space-between; }
 .selection-label { margin-top: 9px; }
