@@ -36,7 +36,8 @@ async function applyToTab(tab, settings) {
     const {article} = settings || await getTypography();
     if (revision !== articleRevision) return;
     const [frame] = await chrome.scripting.executeScript({
-      target: {tabId: tab.id}, func: styleArticle, args: [article.size, fontFamilyCss(article.family), tab.url, selector]
+      target: {tabId: tab.id}, injectImmediately: true, func: styleArticle,
+      args: [article.size, fontFamilyCss(article.family), tab.url, selector]
     });
     if (!frame?.result) return;
     // The DOM marker also survives a worker restart. Target the same document

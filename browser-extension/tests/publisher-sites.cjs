@@ -127,7 +127,14 @@ async function run(channel) {
       await panel.click('font-toggle');
       await panel.evaluate("(() => {const s=document.getElementById('article-font-size'); s.value='22'; s.dispatchEvent(new Event('change'));})()");
       const source = paper.locator('p').filter({hasText:selected.text}).first();
-      await until(() => source.evaluate(p => getComputedStyle(p).fontSize === '22px'), 'publisher text size');
+      await until(() => source.evaluate(p => getComputedStyle(p).fontSize === '22px'), 'publisher text size').catch(async error => {
+        const state = await source.evaluate(p => ({
+          ready:document.readyState, applied:p.closest('[data-bioreader-pmc-size]')?.getAttribute('style'),
+          sheet:getComputedStyle(document.documentElement).getPropertyValue('--bioreader-pmc-type-sheet'),
+          size:getComputedStyle(p).fontSize
+        }));
+        throw Error(article.site + ' ' + error.message + ' ' + JSON.stringify(state));
+      });
       await panel.click('font-reset');
       await panel.click('font-toggle');
       console.log(channel, article.site, article.doi, records.length, 'passages,', data.resources.length, 'files, quick',
